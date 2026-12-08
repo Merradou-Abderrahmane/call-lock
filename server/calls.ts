@@ -2,6 +2,9 @@ import { createHash, randomUUID } from "node:crypto";
 import { addressPattern, type Market } from "./market.ts";
 
 export const MEMO_PROGRAM = "MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr";
+// @solana-program/memo 0.15 builds memos with the v4 program; both v3 and v4 check signers.
+export const MEMO_PROGRAM_V4 = "Memo4c2pN8afCj432Lb7RMVKi9PbQnnW7ewFFaV3oAH";
+const MEMO_PROGRAMS = new Set([MEMO_PROGRAM, MEMO_PROGRAM_V4]);
 export const signaturePattern = /^[1-9A-HJ-NP-Za-km-z]{80,88}$/;
 
 export type Terms = {
@@ -79,7 +82,7 @@ export function verifyPublication(
     !record.meta || record.meta.err !== null || signatures[0] !== signature ||
     !message.accountKeys.some(key => key.signer && key.pubkey === challenge.wallet) ||
     message.instructions.length !== 1 ||
-    !message.instructions.some(ix => ix.programId === MEMO_PROGRAM && ix.parsed === challenge.memo)) return null;
+    !message.instructions.some(ix => MEMO_PROGRAMS.has(ix.programId) && ix.parsed === challenge.memo)) return null;
   return { ...challenge, signature, startsAt, endsAt: startsAt + challenge.terms.hours * 3_600_000 };
 }
 

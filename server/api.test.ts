@@ -4,7 +4,7 @@ import { once } from "node:events";
 import { test } from "node:test";
 import { createCallServer } from "./index.ts";
 import { createMarketProvider, replayHourlyCloses, type Market } from "./market.ts";
-import { MEMO_PROGRAM, type Challenge, type DevnetTransaction } from "./calls.ts";
+import { MEMO_PROGRAM, MEMO_PROGRAM_V4, verifyPublication, type Challenge, type DevnetTransaction } from "./calls.ts";
 
 const hour = 3_600_000;
 const market: Market = {
@@ -131,4 +131,22 @@ test("only runs a localnet server against a loopback RPC", () => {
     assert.throws(() => createCallServer({ cluster: "localnet", rpcUrl, market: stub }), /loopback RPC/);
   }
   createCallServer({ cluster: "localnet", rpcUrl: "http://127.0.0.1:8899", market: stub }).close();
+});
+
+test("accepts the v3 and v4 Memo programs and rejects any other program", async () => {
+  const { createChallenge } = await import("./calls.ts");
+  const { wallet, ...levels } = terms;
+  const signature = "B".repeat(88);
+  const challenge = createChallenge(levels, wallet, market, Date.now());
+  const record = (programId: string): DevnetTransaction => ({
+    blockTime: Math.floor(challenge.createdAt / 1000), meta: { err: null },
+    transaction: { signatures: [signature], message: {
+      accountKeys: [{ pubkey: wallet, signer: true }],
+      instructions: [{ programId, parsed: challenge.memo }],
+    } },
+  });
+  assert.ok(verifyPublication(challenge, signature, record(MEMO_PROGRAM)));
+  assert.ok(verifyPublication(challenge, signature, record(MEMO_PROGRAM_V4)));
+  assert.equal(verifyPublication(challenge, signature, record("Memo1UhkJRfHyvLMcVucJwxXeuD728EqVDDwQDxFMNo")), null);
+  assert.equal(verifyPublication(challenge, signature, record("11111111111111111111111111111111")), null);
 });

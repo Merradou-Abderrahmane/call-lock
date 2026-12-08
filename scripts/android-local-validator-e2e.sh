@@ -166,7 +166,8 @@ assert tx is not None, "transaction not found on the local validator"
 db = sqlite3.connect(f"file:{os.environ['CALL_LOCK_DB']}?mode=ro", uri=True)
 challenge = json.loads(db.execute("SELECT challenge FROM calls WHERE published IS NOT NULL").fetchone()[0])
 message = tx["transaction"]["message"]
-memos = [ix.get("parsed") for ix in message["instructions"] if ix.get("programId") == "MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr"]
+programs = {"MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr", "Memo4c2pN8afCj432Lb7RMVKi9PbQnnW7ewFFaV3oAH"}
+memos = [ix.get("parsed") for ix in message["instructions"] if ix.get("programId") in programs]
 signers = [k["pubkey"] for k in message["accountKeys"] if k.get("signer")]
 assert tx["meta"]["err"] is None, tx["meta"]["err"]
 assert sys.argv[2] in signers, signers
@@ -180,6 +181,7 @@ proof = {
     "signer": sys.argv[2],
     "memo": challenge["memo"],
     "instructions": len(message["instructions"]),
+    "memoProgram": message["instructions"][0].get("programId"),
 }
 json.dump(proof, open(sys.argv[3], "w"), indent=2)
 print(json.dumps(proof, indent=2))

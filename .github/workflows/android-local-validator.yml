@@ -96,8 +96,9 @@ jobs:
             sleep 2
           done
           solana --url http://127.0.0.1:8899 cluster-version
-          solana --url http://127.0.0.1:8899 program show MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr || \
-            solana --url http://127.0.0.1:8899 account MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr
+          for memo in MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr Memo4c2pN8afCj432Lb7RMVKi9PbQnnW7ewFFaV3oAH; do
+            solana --url http://127.0.0.1:8899 account "$memo" | grep -E 'Public Key|Owner|Executable'
+          done
           echo "Listening sockets:"
           sudo ss -ltnp | grep -E 'solana|agave' || true
           echo "Loopback-only firewall rules:"
