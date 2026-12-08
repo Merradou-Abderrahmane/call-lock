@@ -98,3 +98,22 @@ test("the provider fixes the USD orientation to the selected mint and keeps its 
   assert.equal(requests[1].searchParams.get("currency"), "usd");
   assert.equal(requests[1].searchParams.get("include_empty_intervals"), "false");
 });
+
+test("SOL uses the highest-reserve established USD pair instead of an unrelated token pool", async () => {
+  const sol = `solana_${market.mint}`;
+  const usdc = "solana_EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
+  const candidate = (address: string, base: string, quote: string, reserve: string) => ({
+    attributes: { address, name: address, reserve_in_usd: reserve },
+    relationships: { base_token: { data: { id: base } }, quote_token: { data: { id: quote } } },
+  });
+  const shallow = "B".repeat(32);
+  const deeper = "C".repeat(32);
+  const request: typeof fetch = async () => Response.json({ data: [
+    candidate(market.pool, "solana_unrelated", sol, "9000000"),
+    candidate(shallow, sol, usdc, "20000"),
+    candidate(deeper, usdc, sol, "2000000"),
+  ] });
+  const resolved = await createMarketProvider("fixture-only", request).resolve(market.mint);
+  assert.equal(resolved?.pool, deeper);
+  assert.equal(resolved?.side, "quote");
+});
