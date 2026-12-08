@@ -2,17 +2,28 @@
 
 ## Scaffold and run
 
-From the repository root in a shell with npm access:
+`mobile/` is committed. It was generated with solana-mobile CLI 0.6.0 from the official `expo-kit-wallet` template (github.com/solana-mobile/templates at `44efac78`), and the overlay is applied. To work on it, install and run from `mobile/`:
 
-```powershell
-npx solana-mobile@latest create mobile --template expo-kit-wallet
-node scripts/install-mobile-overlay.mjs mobile
+```bash
 cd mobile
-npx expo install expo-sharing expo-secure-store expo-haptics expo-font react-native-svg @expo-google-fonts/dm-sans
+npm install
 npx expo run:android
 ```
 
-If the generated layout has several index routes, the overlay command lists the candidates. Supply the correct path relative to `mobile` as its final argument. The overlay replaces the generated home screen with a redirect to Call Lock and preserves the generated wallet provider. Check the template's wallet identity configuration and set its display name to Call Lock. Select its Devnet network.
+Edit the Call Lock screens in `mobile-overlay/`, not in `mobile/src`, then reapply with `node scripts/install-mobile-overlay.mjs mobile`. The installer is idempotent. It copies the overlay, redirects the template home route to Call Lock, adds a Call Lock tab first and hides the redirecting Wallet tab, sets the MWA identity to `Call Lock` (`calllock://call-lock`), sets the app name, slug and `calllock` scheme, adds the Android `text/*` share filter, and formats the files it rewrites with the scaffold's Prettier. It stops with a message if the scaffold no longer matches what it patches. Devnet is the template's default cluster.
+
+To regenerate the scaffold from scratch:
+
+```bash
+npx solana-mobile@latest create mobile --template expo-kit-wallet --skip-git
+node scripts/install-mobile-overlay.mjs mobile
+cd mobile
+npx expo install expo-sharing expo-secure-store expo-haptics expo-font react-native-svg @expo-google-fonts/dm-sans
+```
+
+If the CLI cannot download the template, clone github.com/solana-mobile/templates with git and pass `<clone>/mobile/expo-kit-wallet` as `--template`. Restore the template's `.gitignore`, which the CLI does not copy. If `expo install` cannot reach the Expo API, run it with `EXPO_OFFLINE=1` to resolve versions from the installed SDK. If the generated layout has several index routes, the overlay command lists the candidates. Supply the correct path relative to `mobile` as its final argument.
+
+Checks from `mobile/`: `npx tsc --noEmit`, `npm run lint:check`, `npm run format:check`, `npm run android:build` (Expo prebuild) and `npx expo export --platform android` for the production Hermes bundle. Prebuild writes `mobile/android/`, which stays untracked.
 
 Put `EXPO_PUBLIC_API_URL` in `mobile/.env`. Use your reachable HTTPS API for installable builds. Start the backend from the repo root and use the server-side `COINGECKO_API_KEY`, `SOLANA_DEVNET_RPC_URL` and `CALL_LOCK_DB` settings. Set `HOST=0.0.0.0` on a hosted service with HTTPS termination.
 
