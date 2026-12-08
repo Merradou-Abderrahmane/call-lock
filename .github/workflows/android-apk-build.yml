@@ -123,6 +123,7 @@ jobs:
             exit 1
           fi
           (cd qa && sha256sum "$out" > SHA256SUMS)
+          cat qa/SHA256SUMS
           {
             echo "### $ABI APK"
             echo

@@ -3,6 +3,9 @@ name: Android QA APK
 on:
   push:
     branches: [build/android-apk, claude/wizardly-goldberg-7wxufk]
+    paths-ignore:
+      - .github/workflows/android-wallet-e2e.yml
+      - scripts/android-wallet-e2e.sh
   workflow_dispatch:
 
 permissions:

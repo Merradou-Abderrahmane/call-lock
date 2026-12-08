@@ -1,0 +1,124 @@
+name: Android wallet E2E
+
+on:
+  push:
+    branches: [claude/wizardly-goldberg-7wxufk]
+    paths:
+      - .github/workflows/android-wallet-e2e.yml
+      - scripts/android-wallet-e2e.sh
+      - scripts/android-qa-lib.sh
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  contents: read
+
+concurrency:
+  group: call-lock-wallet-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Solana Mobile's test wallet, pinned to a reviewed commit.
+  FAKEWALLET_REF: 738110b43131c604b61b1d099bfe91c22ecb367c
+
+jobs:
+  wallet:
+    name: MWA approval and devnet Memo on x86_64
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Find the QA APK built from this commit
+        id: apk
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          api="repos/$GITHUB_REPOSITORY/actions/workflows/android-qa.yml/runs"
+          deadline=$((SECONDS + 4200))
+          while :; do
+            # Wait for a QA build of this commit if one is running; otherwise use the branch's latest good APK.
+            pending=$(gh api "$api?head_sha=$GITHUB_SHA&per_page=5" --jq '[.workflow_runs[] | select(.status != "completed")] | length')
+            run=$(gh api "$api?head_sha=$GITHUB_SHA&status=success&per_page=1" --jq '.workflow_runs[0].id // empty')
+            if [ -z "$run" ] && [ "$pending" = 0 ]; then
+              run=$(gh api "$api?branch=$GITHUB_REF_NAME&status=success&per_page=1" --jq '.workflow_runs[0].id // empty')
+            fi
+            [ -n "$run" ] && break
+            [ "$SECONDS" -lt "$deadline" ] || { echo "No successful QA APK build is available." >&2; exit 1; }
+            sleep 60
+          done
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+          echo "Using the x86_64 APK from QA run $run ($(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" --jq .head_sha))." >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/download-artifact@v4
+        with:
+          name: call-lock-android-qa-x86_64
+          path: qa
+          github-token: ${{ github.token }}
+          run-id: ${{ steps.apk.outputs.run }}
+      - name: Verify downloaded APK checksum
+        working-directory: qa
+        run: sha256sum --check SHA256SUMS
+      - uses: actions/checkout@v4
+        with:
+          repository: solana-mobile/mobile-wallet-adapter
+          ref: ${{ env.FAKEWALLET_REF }}
+          path: mwa
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: false
+      - name: Build the fakewallet test wallet
+        working-directory: mwa/android
+        run: ./gradlew :fakewallet:assembleDebug --no-daemon
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Start the Call Lock API on the runner
+        env:
+          COINGECKO_API_KEY: ${{ secrets.COINGECKO_API_KEY }}
+          CALL_LOCK_DB: ${{ runner.temp }}/call-lock.sqlite
+          SOLANA_DEVNET_RPC_URL: https://api.devnet.solana.com
+          HOST: 127.0.0.1
+          PORT: "8787"
+        run: |
+          test -n "$COINGECKO_API_KEY" || { echo "COINGECKO_API_KEY is not set." >&2; exit 1; }
+          nohup node --experimental-strip-types server/index.ts > "$RUNNER_TEMP/api.log" 2>&1 &
+          for _ in $(seq 1 30); do
+            curl -fsS http://127.0.0.1:8787/health && exit 0
+            sleep 1
+          done
+          cat "$RUNNER_TEMP/api.log"
+          exit 1
+      - name: Enable KVM on the ephemeral runner
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Run wallet flow on an Android 15 emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        env:
+          CALL_LOCK_DB: ${{ runner.temp }}/call-lock.sqlite
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          disable-animations: true
+          script: bash scripts/android-wallet-e2e.sh qa/call-lock-qa-x86_64.apk mwa/android/fakewallet/build/outputs/apk/debug/fakewallet-debug.apk wallet-results
+      - name: Collect API log
+        if: always()
+        run: |
+          mkdir -p wallet-results
+          grep -v -i 'key' "$RUNNER_TEMP/api.log" > wallet-results/api.log || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: call-lock-wallet-e2e
+          path: wallet-results/
+          if-no-files-found: ignore
+          retention-days: 14
