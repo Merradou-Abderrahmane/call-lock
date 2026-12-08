@@ -67,8 +67,12 @@ jobs:
       - name: Build the fakewallet test wallet
         working-directory: mwa/android
         run: |
-          ./gradlew :fakewallet:assembleDebug --no-daemon
-          cp fakewallet/build/outputs/apk/debug/fakewallet-debug.apk "$GITHUB_WORKSPACE/qa/fakewallet-debug.apk"
+          ./gradlew :fakewallet:assembleV1Debug --no-daemon
+          built=$(find fakewallet/build/outputs/apk -name '*v1*debug*.apk' -print -quit)
+          test -n "$built" || { find fakewallet/build/outputs -name '*.apk'; exit 1; }
+          cp "$built" "$GITHUB_WORKSPACE/qa/fakewallet-debug.apk"
+          build_tools=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)
+          "$build_tools/aapt2" dump badging "$GITHUB_WORKSPACE/qa/fakewallet-debug.apk" | grep -F "package: name='com.solana.mobilewalletadapter.fakewallet'"
           sha256sum "$GITHUB_WORKSPACE/qa/fakewallet-debug.apk"
       - name: Release the wallet build tree
         run: |
