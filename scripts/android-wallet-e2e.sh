@@ -73,21 +73,28 @@ address=$(node --input-type=module -e '
 echo "$address" > "$out/test-wallet-address.txt"
 note "Connected test wallet: \`$address\`."
 
-# Fund the throwaway account. Devnet faucets are rate-limited, so report clearly when this fails.
+# Fund the fresh throwaway account once from solana.com's documented devnet faucet for new wallets
+# (developers/docs/quickstart/check-balance). It sends 0.02 SOL to an address with no SOL and no
+# history. No RPC requestAirdrop and no retries; a refusal is reported with its status and reason.
+genesis=$(rpc_call '{"jsonrpc":"2.0","id":1,"method":"getGenesisHash"}' | python3 -c 'import json,sys; print(json.load(sys.stdin)["result"])')
+[ "$genesis" = EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG ] || fail "$rpc is not Solana devnet (genesis $genesis)."
+before=$(balance "$address")
+echo "Devnet balance of $address before funding: $before lamports (RPC $rpc)"
+[ "$before" -eq 0 ] || fail "The throwaway wallet is not new: it already holds $before lamports."
+status=$(curl -sS --max-time 90 -o "$out/faucet-response.json" -w '%{http_code}' \
+  --data-urlencode "address=$address" https://solana.com/api/devnet-airdrop || echo "request-failed")
+echo "solana.com devnet faucet answered HTTP $status: $(head -c 400 "$out/faucet-response.json" 2>/dev/null)"
+funding=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("signature",""))' "$out/faucet-response.json" 2>/dev/null || true)
+[ -n "$funding" ] || fail "solana.com's devnet faucet did not fund the test wallet (HTTP $status, see faucet-response.json). Signing was not attempted."
+echo "$funding" > "$out/faucet-signature.txt"
 lamports=0
-for amount in 1000000000 500000000 200000000; do
-  rpc_call "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"requestAirdrop\",\"params\":[\"$address\",$amount]}" > "$out/airdrop.json" || true
-  echo "Airdrop request for $amount lamports returned: $(head -c 400 "$out/airdrop.json")"
-  for _ in $(seq 1 15); do
-    lamports=$(balance "$address" || echo 0)
-    [ "$lamports" -gt 0 ] && break 2
-    sleep 2
-  done
+for _ in $(seq 1 30); do
+  lamports=$(balance "$address" || echo 0)
+  [ "$lamports" -gt 0 ] && break
+  sleep 2
 done
-if [ "$lamports" -le 0 ]; then
-  fail "Devnet airdrop to the test wallet failed (see airdrop.json). Signing was not attempted."
-fi
-note "Funded the test wallet from the devnet faucet: $lamports lamports."
+[ "$lamports" -gt 0 ] || fail "The faucet answered $funding, but api.devnet.solana.com shows no balance for $address."
+note "Funded throwaway wallet \`$address\` with $lamports devnet lamports from solana.com's faucet ([\`$funding\`](https://explorer.solana.com/tx/$funding?cluster=devnet)); balance checked on $rpc."
 
 # Reject once, then approve and submit.
 tap_text 'Approve in wallet'
@@ -127,6 +134,41 @@ signature=$(node --input-type=module -e '
 ')
 [ -n "$signature" ] || fail "The backend has no published call."
 echo "$signature" > "$out/devnet-signature.txt"
+
+# Independent devnet check: success, the wallet as signer and the exact Call Lock memo.
+rpc_call "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"getTransaction\",\"params\":[\"$signature\",{\"encoding\":\"jsonParsed\",\"commitment\":\"confirmed\",\"maxSupportedTransactionVersion\":0}]}" > "$out/devnet-transaction.json"
+CALL_LOCK_DB="$CALL_LOCK_DB" python3 - "$out/devnet-transaction.json" "$address" "$out/devnet-proof.json" <<'PY2'
+import json, os, sqlite3, sys
+tx = json.load(open(sys.argv[1]))["result"]
+assert tx is not None, "transaction not found on devnet"
+db = sqlite3.connect(f"file:{os.environ['CALL_LOCK_DB']}?mode=ro", uri=True)
+row = db.execute("SELECT challenge, published FROM calls WHERE published IS NOT NULL").fetchone()
+challenge, published = json.loads(row[0]), json.loads(row[1])
+message = tx["transaction"]["message"]
+programs = {"MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr", "Memo4c2pN8afCj432Lb7RMVKi9PbQnnW7ewFFaV3oAH"}
+memos = [ix.get("parsed") for ix in message["instructions"] if ix.get("programId") in programs]
+signers = [k["pubkey"] for k in message["accountKeys"] if k.get("signer")]
+assert tx["meta"]["err"] is None, tx["meta"]["err"]
+assert sys.argv[2] in signers, signers
+assert memos == [challenge["memo"]], memos
+assert challenge["memo"].startswith("Call Lock v1 | devnet | ")
+assert published["signature"] == tx["transaction"]["signatures"][0]
+proof = {
+    "scope": "Solana devnet test wallet (fakewallet throwaway key), not mainnet",
+    "signature": tx["transaction"]["signatures"][0],
+    "slot": tx["slot"],
+    "blockTime": tx["blockTime"],
+    "signer": sys.argv[2],
+    "memo": challenge["memo"],
+    "memoProgram": message["instructions"][0].get("programId"),
+    "instructions": len(message["instructions"]),
+    "fee": tx["meta"]["fee"],
+    "market": challenge["market"],
+    "backendStartsAt": published["startsAt"],
+}
+json.dump(proof, open(sys.argv[3], "w"), indent=2)
+print(json.dumps(proof, indent=2))
+PY2
 note "Backend verified the confirmed devnet Memo: [\`$signature\`](https://explorer.solana.com/tx/$signature?cluster=devnet)."
 
 tap_text 'Load replay'

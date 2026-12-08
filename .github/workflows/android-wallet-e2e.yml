@@ -2,11 +2,12 @@ name: Android wallet E2E
 
 on:
   push:
-    branches: [claude/wizardly-goldberg-7wxufk]
+    branches: [claude/wizardly-goldberg-7wxufk, qa/devnet-memo-e2e]
     paths:
       - .github/workflows/android-wallet-e2e.yml
       - scripts/android-wallet-e2e.sh
       - scripts/android-qa-lib.sh
+      - scripts/devnet-fixture-api.ts
       - .github/actions/find-qa-apk/action.yml
   workflow_dispatch:
 
@@ -40,6 +41,8 @@ jobs:
         uses: ./.github/actions/find-qa-apk
         with:
           token: ${{ github.token }}
+          # The verified devnet x86_64 APK (commit 13802ef); its bundle is unchanged.
+          run-id: "48094105304"
       - uses: actions/download-artifact@v4
         with:
           name: call-lock-android-qa-x86_64
@@ -51,6 +54,7 @@ jobs:
         run: |
           cat SHA256SUMS
           sha256sum --check SHA256SUMS
+          echo "277155a89e323d4bccb14c664d9b869e08fe20000bf892177628ade558854695  call-lock-qa-x86_64.apk" | sha256sum --check
       - uses: actions/checkout@v4
         with:
           repository: solana-mobile/mobile-wallet-adapter
@@ -90,8 +94,14 @@ jobs:
           HOST: 127.0.0.1
           PORT: "8787"
         run: |
-          test -n "$COINGECKO_API_KEY" || { echo "COINGECKO_API_KEY is not set." >&2; exit 1; }
-          nohup node --experimental-strip-types server/index.ts > "$RUNNER_TEMP/api.log" 2>&1 &
+          if [ -n "$COINGECKO_API_KEY" ]; then
+            echo "Market data: live CoinGecko through the backend." | tee -a "$GITHUB_STEP_SUMMARY"
+            nohup node --experimental-strip-types server/index.ts > "$RUNNER_TEMP/api.log" 2>&1 &
+          else
+            echo "Market data: QA FIXTURE (COINGECKO_API_KEY is not available to this run)." | tee -a "$GITHUB_STEP_SUMMARY"
+            unset COINGECKO_API_KEY
+            nohup node --experimental-strip-types scripts/devnet-fixture-api.ts > "$RUNNER_TEMP/api.log" 2>&1 &
+          fi
           for _ in $(seq 1 30); do
             curl -fsS http://127.0.0.1:8787/health && exit 0
             sleep 1
