@@ -77,6 +77,7 @@ note "Connected test wallet: \`$address\`."
 lamports=0
 for amount in 1000000000 500000000 200000000; do
   rpc_call "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"requestAirdrop\",\"params\":[\"$address\",$amount]}" > "$out/airdrop.json" || true
+  echo "Airdrop request for $amount lamports returned: $(head -c 400 "$out/airdrop.json")"
   for _ in $(seq 1 15); do
     lamports=$(balance "$address" || echo 0)
     [ "$lamports" -gt 0 ] && break 2
