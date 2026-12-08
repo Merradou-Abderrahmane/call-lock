@@ -34,6 +34,43 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
           mkdir -p device-results
+      - name: Write Android smoke test script
+        run: |
+          cat > "$RUNNER_TEMP/call-lock-device-smoke.sh" <<'BASH'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          pkg=com.merradou.calllock
+          adb install qa/call-lock-qa.apk
+          adb shell wm dismiss-keyguard
+          adb shell monkey -p "$pkg" -c android.intent.category.LAUNCHER 1
+          wait_for_form() {
+            local expected="$1"
+            for attempt in $(seq 1 12); do
+              if timeout 10 adb shell uiautomator dump /sdcard/call-lock-view.xml >/dev/null 2>&1; then
+                adb shell cat /sdcard/call-lock-view.xml > device-results/latest.xml
+                if grep -Fq "$expected" device-results/latest.xml; then return 0; fi
+              fi
+              sleep 2
+            done
+            adb logcat -d -s AndroidRuntime ReactNativeJS > device-results/runtime.log
+            adb exec-out screencap -p > device-results/failure.png
+            echo "Expected UI text was not found: $expected" >&2
+            return 1
+          }
+          wait_for_form 'Lock a spot call.'
+          adb exec-out screencap -p > device-results/01-launch.png
+          adb shell "am start -W -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT 'QA fixture: So11111111111111111111111111111111111111112 Entry: 110-115 TP1: 124 SL: 99' -p $pkg"
+          wait_for_form 'SHARED MESSAGE'
+          adb exec-out screencap -p > device-results/02-share-intake.png
+          if ! grep -Fq 'text="124"' device-results/latest.xml; then
+            adb shell input swipe 300 700 300 340 400
+            wait_for_form '124'
+            adb exec-out screencap -p > device-results/03-parsed-levels.png
+          fi
+          grep -Fq 'text="124"' device-results/latest.xml
+          grep -Fq 'text="110"' device-results/latest.xml
+          echo 'Installed standalone APK, opened it without Metro, and confirmed Android share text populated entry and target fields.' >> "$GITHUB_STEP_SUMMARY"
+          BASH
       - name: Run the APK on Android
         uses: reactivecircus/android-emulator-runner@v2
         with:
@@ -42,35 +79,7 @@ jobs:
           target: google_apis
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           disable-animations: true
-          script: |
-            bash -euo pipefail <<'BASH'
-            pkg=com.merradou.calllock
-            adb install qa/call-lock-qa.apk
-            adb shell wm dismiss-keyguard
-            adb shell monkey -p "$pkg" -c android.intent.category.LAUNCHER 1
-            wait_for_form() {
-              local expected="$1"
-              for attempt in $(seq 1 12); do
-                if timeout 10 adb shell uiautomator dump /sdcard/call-lock-view.xml >/dev/null 2>&1; then
-                  adb shell cat /sdcard/call-lock-view.xml > device-results/latest.xml
-                  if grep -Fq "$expected" device-results/latest.xml; then return 0; fi
-                fi
-                sleep 2
-              done
-              adb logcat -d -s AndroidRuntime ReactNativeJS > device-results/runtime.log
-              adb exec-out screencap -p > device-results/failure.png
-              echo "Expected UI text was not found: $expected" >&2
-              return 1
-            }
-            wait_for_form 'Lock a spot call.'
-            adb exec-out screencap -p > device-results/01-launch.png
-            adb shell "am start -W -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT 'QA fixture: So11111111111111111111111111111111111111112 Entry: 110-115 TP1: 124 SL: 99' -p $pkg"
-            wait_for_form 'SHARED MESSAGE'
-            grep -Fq 'text="124"' device-results/latest.xml
-            grep -Fq 'text="110"' device-results/latest.xml
-            adb exec-out screencap -p > device-results/02-share-intake.png
-            echo 'Installed standalone APK, opened it without Metro, and confirmed Android share text populated entry and target fields.' >> "$GITHUB_STEP_SUMMARY"
-            BASH
+          script: bash "$RUNNER_TEMP/call-lock-device-smoke.sh"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
