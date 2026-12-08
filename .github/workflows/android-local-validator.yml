@@ -29,7 +29,7 @@ env:
   VERIFIED_APK_RUN: "48094105304"
   VERIFIED_APK_SHA256: 277155a89e323d4bccb14c664d9b869e08fe20000bf892177628ade558854695
   FAKEWALLET_REF: 738110b43131c604b61b1d099bfe91c22ecb367c
-  AGAVE_CHANNEL: stable
+  AGAVE_VERSION: v4.4.2
 
 jobs:
   local:
@@ -78,7 +78,13 @@ jobs:
           retention-days: 14
       - name: Start a loopback-only Solana test validator
         run: |
-          sh -c "$(curl -sSfL "https://release.anza.xyz/$AGAVE_CHANNEL/install")"
+          # solana-test-validator binds RPC (8899), pubsub (8900) and faucet (9900) to 0.0.0.0, so this
+          # ephemeral runner drops every non-loopback connection to those ports before it starts.
+          for fw in iptables ip6tables; do
+            sudo "$fw" -I INPUT -p tcp -m multiport --dports 8899,8900,9900 ! -i lo -j DROP
+            sudo "$fw" -I INPUT -p udp -m multiport --dports 8899,8900,9900 ! -i lo -j DROP
+          done
+          sh -c "$(curl -sSfL "https://release.anza.xyz/$AGAVE_VERSION/install")"
           export PATH="$HOME/.local/share/solana/install/active_release/bin:$PATH"
           echo "$HOME/.local/share/solana/install/active_release/bin" >> "$GITHUB_PATH"
           solana-test-validator --version
@@ -94,10 +100,13 @@ jobs:
             solana --url http://127.0.0.1:8899 account MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr
           echo "Listening sockets:"
           sudo ss -ltnp | grep -E 'solana|agave' || true
-          if sudo ss -ltn | awk 'NR>1 {print $4}' | grep -E ':(8899|9900)$' | grep -vE '^(127\.0\.0\.1|\[::1\]):'; then
-            echo "The validator RPC or faucet is not loopback-only." >&2
-            exit 1
-          fi
+          echo "Loopback-only firewall rules:"
+          for fw in iptables ip6tables; do
+            for proto in tcp udp; do
+              sudo "$fw" -C INPUT -p "$proto" -m multiport --dports 8899,8900,9900 ! -i lo -j DROP
+            done
+            sudo "$fw" -S INPUT | grep 8899,8900,9900
+          done
       - uses: actions/checkout@v4
         with:
           repository: solana-mobile/mobile-wallet-adapter
