@@ -1,8 +1,8 @@
-name: Android wallet E2E
+name: Android wallet handoff QA
 
 on:
   push:
-    branches: [claude/wizardly-goldberg-7wxufk]
+    branches: [qa/wallet-approval]
     paths:
       - .github/workflows/android-wallet-e2e.yml
       - scripts/android-wallet-e2e.sh
@@ -24,7 +24,7 @@ env:
 
 jobs:
   wallet:
-    name: MWA approval and devnet Memo on x86_64
+    name: MWA authorization and cancellation on x86_64
     runs-on: ubuntu-24.04
     timeout-minutes: 75
     steps:
@@ -40,6 +40,7 @@ jobs:
         uses: ./.github/actions/find-qa-apk
         with:
           token: ${{ github.token }}
+          run-id: "48094105304"
       - uses: actions/download-artifact@v4
         with:
           name: call-lock-android-qa-x86_64
@@ -103,10 +104,11 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
-      - name: Run wallet flow on an Android 15 emulator
+      - name: Verify wallet handoff on an Android 15 emulator
         uses: reactivecircus/android-emulator-runner@v2
         env:
           CALL_LOCK_DB: ${{ runner.temp }}/call-lock.sqlite
+          CALL_LOCK_WALLET_QA_PHASE: approval
         with:
           api-level: 35
           arch: x86_64
