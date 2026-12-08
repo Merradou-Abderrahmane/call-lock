@@ -73,23 +73,7 @@ address=$(node --input-type=module -e '
 echo "$address" > "$out/test-wallet-address.txt"
 note "Connected test wallet: \`$address\`."
 
-# Fund the throwaway account. Devnet faucets are rate-limited, so report clearly when this fails.
-lamports=0
-for amount in 1000000000 500000000 200000000; do
-  rpc_call "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"requestAirdrop\",\"params\":[\"$address\",$amount]}" > "$out/airdrop.json" || true
-  echo "Airdrop request for $amount lamports returned: $(head -c 400 "$out/airdrop.json")"
-  for _ in $(seq 1 15); do
-    lamports=$(balance "$address" || echo 0)
-    [ "$lamports" -gt 0 ] && break 2
-    sleep 2
-  done
-done
-if [ "$lamports" -le 0 ]; then
-  fail "Devnet airdrop to the test wallet failed (see airdrop.json). Signing was not attempted."
-fi
-note "Funded the test wallet from the devnet faucet: $lamports lamports."
-
-# Reject once, then approve and submit.
+# Exercise wallet cancellation before any on-chain funding is needed.
 tap_text 'Approve in wallet'
 wait_for 'Decline'
 shot 05-sign-request
@@ -100,6 +84,31 @@ dump
 shot 06-after-decline
 grep -q 'text="Review the call."' "$out/latest.xml" || fail "Declining the signature left the review screen."
 note "Declined the signature in the wallet; Call Lock kept the review and showed the wallet error."
+
+if [ "${CALL_LOCK_WALLET_QA_PHASE:-full}" = "approval" ]; then
+  note "Wallet handoff and cancellation passed. Devnet submission and replay were not run."
+  exit 0
+fi
+
+# Fund the throwaway account. Devnet faucets are rate-limited, so report clearly when this fails.
+lamports=0
+for amount in 1000000000 500000000 200000000; do
+  rpc_call "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"requestAirdrop\",\"params\":[\"$address\",$amount]}" > "$out/airdrop.json" || true
+  echo "Airdrop request for $amount lamports returned: $(head -c 400 "$out/airdrop.json")"
+  faucet_code=$(python3 -c 'import json,sys; print(json.load(sys.stdin).get("error", {}).get("code", ""))' < "$out/airdrop.json" 2>/dev/null || true)
+  if [ "$faucet_code" = "410" ]; then
+    fail "The RPC faucet is closed. Wallet handoff and cancellation passed; devnet submission needs a funded test wallet."
+  fi
+  for _ in $(seq 1 15); do
+    lamports=$(balance "$address" || echo 0)
+    [ "$lamports" -gt 0 ] && break 2
+    sleep 2
+  done
+done
+if [ "$lamports" -le 0 ]; then
+  fail "Devnet airdrop to the test wallet failed (see airdrop.json). Signing was not attempted."
+fi
+note "Funded the test wallet from the devnet faucet: $lamports lamports."
 
 tap_text 'Approve in wallet'
 wait_for 'Decline'
