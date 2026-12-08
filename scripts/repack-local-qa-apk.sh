@@ -24,8 +24,10 @@ mkdir -p "$work/res"
   "$hermesc" -w -emit-binary -max-diagnostic-width=80 -out "$work/index.android.bundle.hbc" "$work/index.android.bundle" -O
 )
 grep -Fq 'LOCAL QA' "$work/index.android.bundle"
-if grep -Fq 'Verified on Solana devnet' "$work/index.android.bundle"; then
-  echo "The local bundle still carries the devnet verification label." >&2
+# The unminified bundle keeps the unused devnet constant as dead code, so check the binding the app
+# uses instead: the cluster condition must be compiled to the localnet branch.
+if ! grep -Pzq "var network = \\{\\s*chain: 'solana:localnet'" "$work/index.android.bundle"; then
+  echo "The local bundle does not select the localnet network." >&2
   exit 1
 fi
 
