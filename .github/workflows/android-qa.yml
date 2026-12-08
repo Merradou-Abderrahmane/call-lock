@@ -4,8 +4,12 @@ on:
   push:
     branches: [build/android-apk, claude/wizardly-goldberg-7wxufk]
     paths-ignore:
+      - .github/workflows/android-device-smoke.yml
       - .github/workflows/android-wallet-e2e.yml
+      - .github/actions/find-qa-apk/action.yml
+      - scripts/android-device-smoke.sh
       - scripts/android-wallet-e2e.sh
+      - scripts/android-qa-lib.sh
   workflow_dispatch:
 
 permissions:
@@ -29,43 +33,14 @@ jobs:
       abi: arm64-v8a
 
   emulator:
-    name: Install x86_64 APK and check launch, share and wallet step
+    name: Emulator
     needs: apk-x86_64
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - name: Download this run's x86_64 APK
-        uses: actions/download-artifact@v4
-        with:
-          name: call-lock-android-qa-x86_64
-          path: qa
-      - name: Verify downloaded APK checksum
-        working-directory: qa
-        run: sha256sum --check SHA256SUMS
-      - name: Enable KVM on the ephemeral runner
-        run: |
-          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
-          sudo udevadm control --reload-rules
-          sudo udevadm trigger --name-match=kvm
-      - name: Run the APK on an Android 15 emulator
-        uses: reactivecircus/android-emulator-runner@v2
-        with:
-          api-level: 35
-          arch: x86_64
-          target: google_apis
-          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
-          disable-animations: true
-          script: bash scripts/android-device-smoke.sh qa/call-lock-qa-x86_64.apk device-results
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: call-lock-device-smoke
-          path: device-results/
-          if-no-files-found: ignore
-          retention-days: 14
+    permissions:
+      actions: read
+      contents: read
+    uses: ./.github/workflows/android-device-smoke.yml
+    with:
+      apk-run-id: ${{ github.run_id }}
 
   coingecko:
     name: Check live CoinGecko data

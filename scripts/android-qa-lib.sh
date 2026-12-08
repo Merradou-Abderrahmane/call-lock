@@ -15,9 +15,27 @@ shot() {
   cp "$out/latest.xml" "$out/$1.xml" 2>/dev/null || true
 }
 
+# Prints the visible text, hints and descriptions of the last screen dump, one per line.
+screen_text() {
+  python3 - "$out/latest.xml" <<'PY' || true
+import sys
+from xml.etree import ElementTree
+for node in ElementTree.parse(sys.argv[1]).getroot().iter("node"):
+    parts = [f"{key}={node.get(key)!r}" for key in ("text", "hint", "content-desc") if node.get(key)]
+    if parts:
+        print(node.get("class", "").rsplit(".", 1)[-1], " ".join(parts), node.get("bounds"))
+PY
+}
+
 fail() {
   adb logcat -d -s AndroidRuntime ReactNativeJS ReactNative > "$out/runtime.log" || true
   adb exec-out screencap -p > "$out/failure.png" || true
+  {
+    echo "--- Last screen dump ---"
+    screen_text
+    echo "--- Recent React Native log ---"
+    tail -n 40 "$out/runtime.log"
+  } >&2
   echo "$1" >&2
   echo "- FAILED: $1" >> "$summary"
   exit 1

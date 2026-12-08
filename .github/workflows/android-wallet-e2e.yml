@@ -7,6 +7,7 @@ on:
       - .github/workflows/android-wallet-e2e.yml
       - scripts/android-wallet-e2e.sh
       - scripts/android-qa-lib.sh
+      - .github/actions/find-qa-apk/action.yml
   workflow_dispatch:
 
 permissions:
@@ -30,35 +31,21 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Find the QA APK built from this commit
-        id: apk
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          api="repos/$GITHUB_REPOSITORY/actions/workflows/android-qa.yml/runs"
-          deadline=$((SECONDS + 4200))
-          while :; do
-            # Wait for a QA build of this commit if one is running; otherwise use the branch's latest good APK.
-            pending=$(gh api "$api?head_sha=$GITHUB_SHA&per_page=5" --jq '[.workflow_runs[] | select(.status != "completed")] | length')
-            run=$(gh api "$api?head_sha=$GITHUB_SHA&status=success&per_page=1" --jq '.workflow_runs[0].id // empty')
-            if [ -z "$run" ] && [ "$pending" = 0 ]; then
-              run=$(gh api "$api?branch=$GITHUB_REF_NAME&status=success&per_page=1" --jq '.workflow_runs[0].id // empty')
-            fi
-            [ -n "$run" ] && break
-            [ "$SECONDS" -lt "$deadline" ] || { echo "No successful QA APK build is available." >&2; exit 1; }
-            sleep 60
-          done
-          echo "run=$run" >> "$GITHUB_OUTPUT"
-          echo "Using the x86_64 APK from QA run $run ($(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" --jq .head_sha))." >> "$GITHUB_STEP_SUMMARY"
+      - id: apk
+        uses: ./.github/actions/find-qa-apk
+        with:
+          token: ${{ github.token }}
       - uses: actions/download-artifact@v4
         with:
           name: call-lock-android-qa-x86_64
           path: qa
           github-token: ${{ github.token }}
-          run-id: ${{ steps.apk.outputs.run }}
+          run-id: ${{ steps.apk.outputs.run-id }}
       - name: Verify downloaded APK checksum
         working-directory: qa
-        run: sha256sum --check SHA256SUMS
+        run: |
+          cat SHA256SUMS
+          sha256sum --check SHA256SUMS
       - uses: actions/checkout@v4
         with:
           repository: solana-mobile/mobile-wallet-adapter

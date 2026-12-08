@@ -1,0 +1,33 @@
+name: Find Call Lock QA APK
+description: Finds the newest unexpired x86_64 QA APK artifact built on this branch, or uses a given run.
+inputs:
+  run-id:
+    description: Workflow run that built the APK. Leave empty to use the newest one on this branch.
+    required: false
+    default: ""
+  token:
+    description: Token with actions read access.
+    required: true
+outputs:
+  run-id:
+    description: Run that built the APK.
+    value: ${{ steps.find.outputs.run }}
+runs:
+  using: composite
+  steps:
+    - id: find
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.token }}
+        RUN_ID: ${{ inputs.run-id }}
+        BRANCH: ${{ github.head_ref || github.ref_name }}
+      run: |
+        run="$RUN_ID"
+        if [ -z "$run" ]; then
+          run=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=call-lock-android-qa-x86_64&per_page=50" \
+            --jq "[.artifacts[] | select(.expired | not) | select(.workflow_run.head_branch == \"$BRANCH\")][0].workflow_run.id // empty")
+        fi
+        test -n "$run" || { echo "No unexpired x86_64 QA APK was found for $BRANCH." >&2; exit 1; }
+        sha=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" --jq .head_sha)
+        echo "run=$run" >> "$GITHUB_OUTPUT"
+        echo "Using the x86_64 APK from QA run $run (commit $sha)." | tee -a "$GITHUB_STEP_SUMMARY"
