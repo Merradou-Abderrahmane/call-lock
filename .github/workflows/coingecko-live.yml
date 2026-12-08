@@ -19,12 +19,16 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
+      - name: Run regression tests
+        run: npm test
       - name: Validate API key, Solana pool lookup and market replay
         env:
           COINGECKO_API_KEY: ${{ secrets.COINGECKO_API_KEY }}
         run: |
           node --disable-warning=ExperimentalWarning --experimental-strip-types --input-type=module <<'NODE'
           import { appendFileSync } from "node:fs";
+          import { once } from "node:events";
+          import { createCallServer } from "./server/index.ts";
           import { createMarketProvider, replayHourlyCloses } from "./server/market.ts";
           const summary = (message) => {
             console.log(message);
@@ -62,4 +66,33 @@ jobs:
           }
           summary("CoinGecko authenticated. Solana pool: " + market.name + ". Live hourly closes: " +
             replay.series.length + ". Synthetic QA terms evaluated as: " + replay.status + ".");
+          const server = createCallServer({ coinGeckoKey: key });
+          server.listen(0, "127.0.0.1");
+          await once(server, "listening");
+          try {
+            const endpoint = "http://127.0.0.1:" + server.address().port + "/v1/challenges";
+            const response = await fetch(endpoint, {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify({
+                mint: solMint,
+                wallet: "A".repeat(32),
+                entryLow: close * 0.99,
+                entryHigh: close * 1.01,
+                targets: [close * 1.08],
+                stop: close * 0.92,
+                hours: 24,
+              }),
+            });
+            if (response.status !== 201) throw new Error("Backend challenge returned HTTP " + response.status);
+            const challenge = await response.json();
+            if (challenge.market.pool !== market.pool || !challenge.memo.startsWith("Call Lock v1 | devnet | ")) {
+              throw new Error("Backend challenge did not bind the selected live pool to a devnet memo.");
+            }
+            summary("Backend HTTP challenge verified against the live pool. No wallet transaction was submitted.");
+            appendFileSync(process.env.GITHUB_STEP_SUMMARY, "\n| Hourly close (UTC) | SOL (USD) |\n|---|---:|\n" +
+              replay.series.map(({ at, price }) => "| " + new Date(at).toISOString() + " | " + price.toFixed(4) + " |").join("\n") + "\n");
+          } finally {
+            await new Promise(resolve => server.close(resolve));
+          }
           NODE
