@@ -28,6 +28,11 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 75
     steps:
+      - name: Free runner disk for the emulator
+        run: |
+          df -h / | tail -1
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL /usr/local/share/boost
+          df -h / | tail -1
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
@@ -61,7 +66,15 @@ jobs:
           cache-read-only: false
       - name: Build the fakewallet test wallet
         working-directory: mwa/android
-        run: ./gradlew :fakewallet:assembleDebug --no-daemon
+        run: |
+          ./gradlew :fakewallet:assembleDebug --no-daemon
+          cp fakewallet/build/outputs/apk/debug/fakewallet-debug.apk "$GITHUB_WORKSPACE/qa/fakewallet-debug.apk"
+          sha256sum "$GITHUB_WORKSPACE/qa/fakewallet-debug.apk"
+      - name: Release the wallet build tree
+        run: |
+          rm -rf mwa/android/*/build mwa/android/build mwa/android/.gradle
+          pkill -f GradleDaemon || true
+          df -h / | tail -1
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
@@ -95,9 +108,10 @@ jobs:
           arch: x86_64
           target: google_apis
           profile: pixel_6
+          disk-size: 6000M
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           disable-animations: true
-          script: bash scripts/android-wallet-e2e.sh qa/call-lock-qa-x86_64.apk mwa/android/fakewallet/build/outputs/apk/debug/fakewallet-debug.apk wallet-results
+          script: bash scripts/android-wallet-e2e.sh qa/call-lock-qa-x86_64.apk qa/fakewallet-debug.apk wallet-results
       - name: Collect API log
         if: always()
         run: |
