@@ -32,26 +32,15 @@ adb install -r "$apk"
 adb reverse tcp:8787 tcp:8787
 adb shell wm dismiss-keyguard || true
 
-# Create a fresh throwaway devnet key in the test wallet and read its address from the screen.
+# Give the test wallet a fresh throwaway seed so the same devnet key signs from connect to submit
+# (its default mode creates a new key per connection).
 adb shell monkey -p "$wallet" -c android.intent.category.LAUNCHER 1 >/dev/null
 wait_for 'Generate'
 tap_text 'Generate'
 sleep 2
-dump
-address=$(python3 - "$out/latest.xml" <<'PY'
-import re, sys
-from xml.etree import ElementTree
-for node in ElementTree.parse(sys.argv[1]).getroot().iter("node"):
-    text = node.get("text") or ""
-    if re.fullmatch(r"[1-9A-HJ-NP-Za-km-z]{32,44}", text):
-        print(text)
-        break
-PY
-)
-[ -n "$address" ] || fail "Could not read the test wallet address."
+dump || true
 shot 00-test-wallet
-echo "$address" > "$out/test-wallet-address.txt"
-note "Generated a throwaway fakewallet devnet account: \`$address\`."
+note "Generated a throwaway seed in the fakewallet test wallet."
 
 # Share the fixture into Call Lock and connect.
 adb shell monkey -p "$pkg" -c android.intent.category.LAUNCHER 1 >/dev/null
@@ -72,6 +61,17 @@ tap_text 'Review call'
 wait_for 'Review the call.'
 shot 04-review
 note "Backend prepared the challenge; the review screen shows the pool and levels."
+
+# The backend challenge records the wallet that connected; fund exactly that account.
+address=$(node --input-type=module -e '
+  import { DatabaseSync } from "node:sqlite";
+  const db = new DatabaseSync(process.env.CALL_LOCK_DB, { readOnly: true });
+  const row = db.prepare("SELECT challenge FROM calls ORDER BY rowid DESC LIMIT 1").get();
+  console.log(row ? JSON.parse(row.challenge).wallet : "");
+')
+[ -n "$address" ] || fail "The backend has no challenge with a wallet address."
+echo "$address" > "$out/test-wallet-address.txt"
+note "Connected test wallet: \`$address\`."
 
 # Fund the throwaway account. Devnet faucets are rate-limited, so report clearly when this fails.
 lamports=0

@@ -44,7 +44,7 @@ fail() {
 wait_for() {
   local expected="$1"
   for _ in $(seq 1 20); do
-    if dump && grep -Fq "$expected" "$out/latest.xml"; then return 0; fi
+    if dump && grep -Fqi "$expected" "$out/latest.xml"; then return 0; fi
     sleep 2
   done
   fail "Expected UI text was not found: $expected"
@@ -60,7 +60,7 @@ scroll_down() {
   sleep 1
 }
 
-# Scrolls until a node with this exact text is on screen, then taps its centre.
+# Scrolls until a node with this text (ignoring case, as Material buttons upper-case labels) is on screen, then taps its centre.
 tap_text() {
   local label="$1"
   for _ in $(seq 1 6); do
@@ -71,7 +71,8 @@ import re, sys
 from xml.etree import ElementTree
 root = ElementTree.parse(sys.argv[1]).getroot()
 for node in root.iter("node"):
-    if node.get("text") == sys.argv[2] or node.get("content-desc") == sys.argv[2]:
+    wanted = sys.argv[2].casefold()
+    if (node.get("text") or "").casefold() == wanted or (node.get("content-desc") or "").casefold() == wanted:
         x1, y1, x2, y2 = map(int, re.findall(r"\d+", node.get("bounds")))
         print((x1 + x2) // 2, (y1 + y2) // 2)
         break
