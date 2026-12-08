@@ -2,6 +2,11 @@ import { replaySpotPlan, type SpotPlan } from "../packages/scoring/spot-replay.t
 
 const HOUR = 3_600_000;
 const BASE = "https://pro-api.coingecko.com/api/v3/onchain/networks/solana";
+const SOL_ID = "solana_So11111111111111111111111111111111111111112";
+const USD_REFERENCE_IDS = new Set([
+  "solana_EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+  "solana_Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB",
+]);
 export const addressPattern = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
 
 export type Market = { mint: string; pool: string; name: string; side: "base" | "quote" };
@@ -55,18 +60,27 @@ export function createMarketProvider(apiKey: string, request: typeof fetch = fet
   return {
     async resolve(mint: string): Promise<Market | null> {
       const response = await get<{ data: {
-        attributes: { address: string; name: string };
-        relationships: { base_token: { data: { id: string } }; quote_token: { data: { id: string } } };
+        attributes: { address: string; name: string; reserve_in_usd?: string };
+        relationships?: { base_token?: { data?: { id: string } }; quote_token?: { data?: { id: string } } };
       }[] }>(`/tokens/${mint}/pools`);
       const tokenId = `solana_${mint}`;
+      let best: { market: Market; priority: number; reserve: number } | null = null;
       for (const candidate of response.data) {
-        const side = candidate.relationships.base_token.data.id === tokenId ? "base"
-          : candidate.relationships.quote_token.data.id === tokenId ? "quote" : null;
-        if (side && addressPattern.test(candidate.attributes.address)) {
-          return { mint, pool: candidate.attributes.address, side, name: candidate.attributes.name };
+        const base = candidate.relationships?.base_token?.data?.id;
+        const quote = candidate.relationships?.quote_token?.data?.id;
+        const { address: pool, name, reserve_in_usd } = candidate.attributes;
+        if (!base || !quote || base === quote || !addressPattern.test(pool)) continue;
+        const side = base === tokenId ? "base" : quote === tokenId ? "quote" : null;
+        if (!side) continue;
+        const counterAsset = side === "base" ? quote : base;
+        const priority = USD_REFERENCE_IDS.has(counterAsset) ? 2 : counterAsset === SOL_ID ? 1 : 0;
+        const usd = Number(reserve_in_usd);
+        const reserve = Number.isFinite(usd) && usd > 0 ? usd : 0;
+        if (!best || priority > best.priority || (priority === best.priority && reserve > best.reserve)) {
+          best = { market: { mint, pool, side, name }, priority, reserve };
         }
       }
-      return null;
+      return best?.market ?? null;
     },
     async candles(market: Market, end: number): Promise<unknown[]> {
       const query = new URLSearchParams({
