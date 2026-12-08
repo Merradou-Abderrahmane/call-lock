@@ -1,0 +1,19 @@
+# Scoring policy v0.1
+
+Scope is long-only spot. Track directional views, target predictions and trade plans separately. Store raw-source provenance where permitted, observed and published timestamps, and revisions. Resolve Solana assets by mint. Exclude unresolved assets and unsupported level semantics from scored statistics.
+
+## Evaluation
+
+- Forward track starts at observed capture. Verified calls start at confirmed commitment. Backfill starts at the published time visible in the import and gets a separate cohort. Unknown historical revisions lower evidence quality.
+- Use an explicit valid deadline. Default to seven days from the evaluation start. Unclear starts or deadlines go to review. Use the same configured cutoff throughout a profile and export.
+- Store the pool, denomination and evaluator version. Use the first complete bar after the effective start when evaluating market entries. For range entries, use the first observed qualifying price where trade data is available. Otherwise use a documented conservative candle benchmark. Never assume a level traded through a gap or recover an intrabar sequence from OHLC alone.
+- Before entry, an expired call is No entry. After entry, track targets in order, stop or expiry. If target and stop ordering can affect the result and trades cannot resolve it, return Ambiguous. Missing market coverage yields Insufficient data.
+- Missing stop remains absent. A valid but wide stop remains the stated stop. An invalid long plan such as a stop above entry requires review.
+- With several targets, record each target and the remainder outcome. An expired remainder uses the last eligible market benchmark at or before expiry, subject to a freshness rule documented in the implementation.
+- Keep open, no entry, expired, ambiguous and insufficient-data outcomes visible. Publish target-hit counts with their denominators. Use no future observations when computing an as-of report.
+
+## Paper portfolio
+
+Chronological event replay with deterministic tie ordering. Fixed notional per trade, cap by both available cash and configured policy. Skip oversubscribed entries explicitly. Split quantity equally across explicit targets. Apply stop or expiry to the remainder. Include configurable costs. Track realized P&L, period-end marked equity, coverage and model assumptions. Do not fill ambiguous cases silently.
+
+Acceptance cases cover no entry, no stop, wide/invalid stop, TP1 then stop, expiry after entry, stale/delayed data, one candle with conflicting events, UTC report cutoff, simultaneous cash use, duplicate capture, changed payload and replay stability. Paper accounting may need an explicit Ambiguous policy before launch to avoid selectively dropping unfavorable calls. Claude is asked to challenge it.
