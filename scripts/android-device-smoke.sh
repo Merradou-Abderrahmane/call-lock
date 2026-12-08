@@ -26,10 +26,12 @@ adb shell "am start -W -a android.intent.action.SEND -t text/plain --es android.
 wait_for 'SHARED MESSAGE'
 shot 02-share-intake
 for value in So11111111111111111111111111111111111111112 110 115 124 99; do
-  grep -Fq "text=\"$value\"" "$out/latest.xml" || {
-    adb shell input swipe 540 1500 540 700 400
-    wait_for "text=\"$value\""
-  }
+  for _ in 1 2 3 4; do
+    grep -Fq "text=\"$value\"" "$out/latest.xml" && break
+    scroll_down
+    dump || true
+  done
+  grep -Fq "text=\"$value\"" "$out/latest.xml" || fail "Shared value $value is not in the form."
 done
 shot 03-parsed-levels
 note "Android share text filled the mint, entry 110–115, target 124 and stop 99."

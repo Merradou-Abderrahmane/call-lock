@@ -50,6 +50,16 @@ wait_for() {
   fail "Expected UI text was not found: $expected"
 }
 
+# Scrolls the content up by about half a screen, whatever the display size.
+scroll_down() {
+  local size w h
+  size=$(adb shell wm size | grep -oE '[0-9]+x[0-9]+' | tail -1)
+  w=${size%x*}
+  h=${size#*x}
+  adb shell input swipe $((w / 2)) $((h * 3 / 4)) $((w / 2)) $((h / 4)) 400
+  sleep 1
+}
+
 # Scrolls until a node with this exact text is on screen, then taps its centre.
 tap_text() {
   local label="$1"
@@ -72,8 +82,7 @@ PY
       adb shell input tap $point
       return 0
     fi
-    adb shell input swipe 540 1500 540 700 400
-    sleep 1
+    scroll_down
   done
   fail "Could not find a control labelled: $label"
 }
