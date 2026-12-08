@@ -9,9 +9,10 @@ Native Seeker-track Android app that follows a source, evaluates Solana spot cal
 - [x] Initialize Git and define rules, scoring, release gates and review brief.
 - [x] Start deterministic spot replay for ordered observations, including partial targets and explicit evidence gaps.
 - [x] Dec 8. Submit the Analyst access form and verify the registration confirmation.
-- [ ] Dec 8. Verify official Expo scaffold, standalone APK, Fake Wallet and confirmed Memo on devnet. Wait for Analyst access details and prove one CoinGecko pool request through the server.
-- [ ] Dec 9–10. Implement TypeScript evaluator and portfolio replay, then one normalized historical importer and demonstrations using dated real examples. Implement a small Node API with SQLite for source versions and results, and validate the parser against a documented call format.
-- [ ] Dec 11. Add one opt-in Telegram webhook for live capture. Provide add-source history settings and separate live and imported cohorts. Add background refresh and a shared evaluation path for on-demand refresh.
+- [x] Dec 8. Complete independent Claude review and incorporate checked findings.
+- [ ] Dec 8–9. Verify official Expo scaffold and a standalone APK. Deploy the first HTTPS backend, perform a key-backed CoinGecko request for one real settled call, and confirm a devnet Memo from the APK. Test a wallet with zero devnet SOL. Time-box server fee sponsorship and document a funded test-wallet setup for an on-chain fallback.
+- [ ] Dec 9–10. Connect the evaluator to real market evidence, build portfolio replay and add one normalized historical importer. Keep SQLite on a durable volume. Verify candle boundaries and market coverage with actual data. Validate one documented call format.
+- [ ] Dec 11. Add one opt-in Telegram webhook for live capture. Provide add-source history settings and separate live and imported cohorts. Ship on-demand refresh through the shared evaluator. Background refresh is conditional on the first APK passing acceptance.
 - [ ] Dec 12. Build follow, profile, call replay and verified publishing. Use the official MWA template. Confirm the same canonical policy and market context used by the backend before signing.
 - [ ] Dec 13. Build Android PNG export for Week, Month and All tracked time with attribution. Verify signing from a clean APK and test no wallet, rejection and backend failure.
 - [ ] Dec 14. Freeze, record the demo and take three screenshots. Publish the public repo and attach the installable APK to a release. Finish reproducible setup and link the APK and video.
@@ -19,7 +20,11 @@ Native Seeker-track Android app that follows a source, evaluates Solana spot cal
 
 ## Boundaries
 
-One live source adapter, one historical import, one policy, one portfolio configuration, one export layout. Selected X accounts are a stretch connector. Use a stable source adapter interface so Python tools or another ingestion service can supply the same validated records later. Keep parser work bounded to supported formats. No automated trading.
+One live source adapter, one historical import, one policy, one portfolio configuration, one export layout. Selected X accounts are a stretch connector. Use a stable source adapter interface so Python tools or another ingestion service can supply the same validated records later. Start with a structured form and support one documented call format. No automated trading.
+
+If source access slips, live signed publication can carry the demo while the sourced history remains explicitly imported. If cash-capped accounting slips, report per-call simulated returns and hold the portfolio claim.
+
+For fee sponsorship, only support a server-created Memo with an expiring nonce, a fixed sponsored payer and the expected analyst signer. Validate the exact message and authorization before co-signing, rate-limit sponsorship, and verify the resulting signature and cluster before counting it. This requires an installed-wallet capability check.
 
 ## Verified bootstrap status
 
