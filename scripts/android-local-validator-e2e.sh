@@ -120,7 +120,31 @@ for _ in $(seq 1 12); do
   if grep -Fq 'text="Check confirmation"' "$out/latest.xml"; then tap_text 'Check confirmation'; fi
 done
 shot 09-local-receipt
-$locked || fail "Call Lock did not reach the confirmed state."
+if ! $locked; then
+  # Diagnose a rejected publication: compare the local transaction with the stored challenge.
+  pending=$(grep -o 'Local signature [1-9A-HJ-NP-Za-km-z]*' "$out/latest.xml" | head -1 | cut -d' ' -f3 || true)
+  if [ -n "$pending" ]; then
+    rpc_call "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"getTransaction\",\"params\":[\"$pending\",{\"encoding\":\"jsonParsed\",\"commitment\":\"confirmed\",\"maxSupportedTransactionVersion\":0}]}" > "$out/rejected-transaction.json" || true
+    CALL_LOCK_DB="$CALL_LOCK_DB" python3 - "$out/rejected-transaction.json" <<'PY' || true
+import json, os, sqlite3, sys
+db = sqlite3.connect(f"file:{os.environ['CALL_LOCK_DB']}?mode=ro", uri=True)
+c = json.loads(db.execute("SELECT challenge FROM calls ORDER BY rowid DESC LIMIT 1").fetchone()[0])
+print("challenge:", json.dumps({k: c[k] for k in ("wallet", "memo", "createdAt", "expiresAt")}))
+tx = json.load(open(sys.argv[1])).get("result")
+if tx is None:
+    print("transaction: not found at confirmed commitment")
+else:
+    m = tx["transaction"]["message"]
+    print("transaction:", json.dumps({
+        "blockTime": tx.get("blockTime"), "slot": tx.get("slot"), "err": tx["meta"]["err"],
+        "version": tx.get("version"),
+        "signers": [k["pubkey"] for k in m["accountKeys"] if k.get("signer")],
+        "instructions": [{"programId": ix.get("programId"), "parsed": ix.get("parsed")} for ix in m["instructions"]],
+    }))
+PY
+  fi
+  fail "Call Lock did not reach the confirmed state."
+fi
 grep -Fq 'Confirmed on a local test validator (QA only, not devnet)' "$out/latest.xml" ||
   fail "The local confirmation label is missing."
 if grep -Fq 'Verified on Solana devnet' "$out/latest.xml"; then fail "The local build showed a devnet label."; fi
