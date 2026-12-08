@@ -9,8 +9,8 @@ Native Seeker-track Android app that follows a source, evaluates Solana spot cal
 - [x] Initialize Git and define rules, scoring, release gates and review brief.
 - [x] Start deterministic spot replay for ordered observations, including partial targets and explicit evidence gaps.
 - [x] Dec 8. Submit the Analyst access form and verify the registration confirmation.
-- [x] Dec 8. Complete independent Claude review and incorporate checked findings.
-- [x] Implement the local API, confirmation and replay tests, and first Android source overlay. Cross-check the UI with Claude in the original discussion.
+- [x] Dec 8. Complete the independent technical review and incorporate checked findings.
+- [x] Implement the local API, confirmation and replay tests, and first Android source overlay. Complete the UI review.
 - [ ] Install the official Expo scaffold and apply the overlay. Verify Android Share → Confirm → Sign → Replay as the first installed path.
 - [ ] Dec 8–9. Verify official Expo scaffold and a standalone APK. Deploy the first HTTPS backend, perform a key-backed CoinGecko request for one real settled call, and confirm a devnet Memo from the APK. Test a wallet with zero devnet SOL. Time-box server fee sponsorship and document a funded test-wallet setup for an on-chain fallback.
 - [ ] Dec 9–10. Connect the evaluator to real market evidence, build portfolio replay and add one normalized historical importer. Keep SQLite on a durable volume. Verify candle boundaries and market coverage with actual data. Validate one documented call format.

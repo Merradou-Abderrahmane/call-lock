@@ -24,4 +24,4 @@ Put `EXPO_PUBLIC_API_URL` in `mobile/.env`. Use your reachable HTTPS API for ins
 4. Load the market replay. Verify waiting, data-gap and returned candle states and check the attribution. On a call with completed candles, drag the timeline and use Earlier and Later to confirm the selected close.
 5. Share the receipt and confirm the explorer link opens on devnet. A judge-facing release also needs an APK that opens without Metro and either tested sponsorship or an explicit funded-wallet setup.
 
-UI review from the original Claude discussion informed the dark surfaces, DM Sans, blue accent, signature status and chart scrubbing. This slice uses Expo Sharing's documented inbound Android support and a lightweight SVG chart. PNG reports and background notifications remain release work.
+The UI uses dark surfaces, DM Sans, a blue accent, explicit signature status and chart scrubbing. This slice uses Expo Sharing's documented inbound Android support and a lightweight SVG chart. PNG reports and background notifications remain release work.

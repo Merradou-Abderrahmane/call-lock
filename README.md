@@ -18,4 +18,4 @@ The backend resolves a Solana mint to a CoinGecko pool at preparation time and r
 
 The Android source uses MWA to authorize an account and submit a devnet Memo committing to the call. The backend checks the signature, signer and exact Memo against the confirmed devnet transaction before publishing. Android Share accepts call text and shares the signed receipt.
 
-[Build plan](docs/BUILD_PLAN.md) · [Scoring policy](docs/SCORING.md) · [Claude review brief](docs/CLAUDE_REVIEW.md)
+[Build plan](docs/BUILD_PLAN.md) · [Scoring policy](docs/SCORING.md)
