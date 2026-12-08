@@ -34,6 +34,8 @@ import {
   type Terms,
 } from './api'
 import { ReplayChart } from './replay-chart'
+import { memoMatchesNetwork, network } from './network'
+import { useAppCluster } from '@/features/cluster/data-access/cluster-provider'
 
 const SOL = 'So11111111111111111111111111111111111111112'
 const receiptKey = 'call-lock-receipt'
@@ -55,7 +57,7 @@ const activity: Record<Phase, string> = {
   connect: 'Connecting wallet…',
   prepare: 'Finding a market pool…',
   sign: 'Waiting for wallet…',
-  confirm: 'Checking devnet confirmation…',
+  confirm: `Checking ${network.name} confirmation…`,
   replay: 'Fetching CoinGecko candles…',
 }
 function describeError(error: unknown) {
@@ -64,6 +66,7 @@ function describeError(error: unknown) {
 
 export function CallLockScreen() {
   const { account, chain, connect, sendTransactions } = useMobileWallet()
+  const { cluster: appCluster, setCluster, updateClusterUrl } = useAppCluster()
   const { sharedPayloads, clearSharedPayloads } = useIncomingShare()
   const [fontReady, fontError] = useFonts({ DMSans_400Regular, DMSans_700Bold })
   const [draft, setDraft] = useState(defaultDraft)
@@ -94,6 +97,13 @@ export function CallLockScreen() {
     setReplay(null)
     setError('')
   }
+
+  // A local QA build points the template's Localhost cluster at the loopback test validator.
+  useEffect(() => {
+    if (!network.rpcUrl || appCluster.id === network.chain) return
+    updateClusterUrl(network.chain, network.rpcUrl)
+    setCluster(network.chain)
+  }, [appCluster.id, setCluster, updateClusterUrl])
 
   useEffect(() => {
     if (sharedText && sharedText === appliedShare) clearSharedPayloads()
@@ -143,7 +153,7 @@ export function CallLockScreen() {
   async function submitConfirmation(item: Pending) {
     const result = await confirm(item)
     if ('status' in result) {
-      setError('Submitted to devnet. Check confirmation in a moment.')
+      setError(`Submitted to ${network.name}. Check confirmation in a moment.`)
       return
     }
     setPending(null)
@@ -182,17 +192,21 @@ export function CallLockScreen() {
         await connect()
         return
       }
-      if (chain !== 'solana:devnet') throw new Error('Switch the app wallet network to Devnet.')
-      setChallenge(await prepare(validateDraft(), account.address.toString()))
+      if (chain !== network.chain) throw new Error(`Switch the app wallet network to ${network.name}.`)
+      const prepared = await prepare(validateDraft(), account.address.toString())
+      if (!memoMatchesNetwork(prepared.memo)) {
+        throw new Error(`The Call Lock API prepared a call for another network. Expected ${network.name}.`)
+      }
+      setChallenge(prepared)
     })
   }
 
   function sign() {
     if (!challenge) return
     void run('sign', async () => {
-      if (chain !== 'solana:devnet' || account?.address.toString() !== challenge.wallet) {
+      if (chain !== network.chain || account?.address.toString() !== challenge.wallet) {
         setChallenge(null)
-        throw new Error('Reconnect the prepared wallet on Devnet and review the call again.')
+        throw new Error(`Reconnect the prepared wallet on ${network.name} and review the call again.`)
       }
       if (Date.now() >= challenge.expiresAt) {
         setChallenge(null)
@@ -251,7 +265,7 @@ export function CallLockScreen() {
               <Text style={styles.logoText}>↗</Text>
             </View>
             <Text style={styles.wordmark}>Call Lock</Text>
-            <Text style={styles.network}>DEVNET</Text>
+            <Text style={styles.network}>{network.badge}</Text>
           </View>
           <Text style={styles.title}>
             {published
@@ -276,10 +290,8 @@ export function CallLockScreen() {
           {published ? (
             <>
               <TermsCard challenge={published}>
-                <Text style={styles.good}>✓ Verified on Solana devnet</Text>
-                <Link href={`https://explorer.solana.com/tx/${published.signature}?cluster=devnet`}>
-                  View transaction
-                </Link>
+                <Text style={styles.good}>{network.verified}</Text>
+                <TransactionLink signature={published.signature} />
               </TermsCard>
               <View style={styles.card}>
                 <Text style={styles.section}>Market replay</Text>
@@ -302,7 +314,7 @@ export function CallLockScreen() {
                 disabled={!!phase}
                 onPress={() =>
                   void Share.share({
-                    message: `Call Lock · ${published.market.name}\nEntry ${money(published.terms.entryLow)}–${money(published.terms.entryHigh)}\nTargets ${published.terms.targets.map(money).join(' / ')}\nhttps://explorer.solana.com/tx/${published.signature}?cluster=devnet\nData by CoinGecko API`,
+                    message: `Call Lock · ${published.market.name}\nEntry ${money(published.terms.entryLow)}–${money(published.terms.entryHigh)}\nTargets ${published.terms.targets.map(money).join(' / ')}\n${network.explorer(published.signature) ?? `Local test validator signature ${published.signature} (QA only)`}\nData by CoinGecko API`,
                   }).catch((failure) => setError(describeError(failure)))
                 }
               />
@@ -313,7 +325,7 @@ export function CallLockScreen() {
               <Text style={styles.body}>
                 Your wallet submitted the transaction. You can check it again without signing twice.
               </Text>
-              <Link href={`https://explorer.solana.com/tx/${pending.signature}?cluster=devnet`}>View transaction</Link>
+              <TransactionLink signature={pending.signature} />
               <Button
                 text="Check confirmation"
                 disabled={!!phase}
@@ -335,7 +347,7 @@ export function CallLockScreen() {
             <>
               <TermsCard challenge={challenge}>
                 <Text style={styles.body}>
-                  The signed Memo commits these levels on devnet. Your wallet pays the network fee.
+                  The signed Memo commits these levels on {network.name}. Your wallet pays the network fee.
                 </Text>
               </TermsCard>
               <Button text="Approve in wallet" disabled={!!phase} onPress={sign} />
@@ -393,6 +405,11 @@ export function CallLockScreen() {
               />
             </>
           )}
+          {network.rpcUrl ? (
+            <Text accessibilityRole="text" style={styles.error}>
+              Local QA build: calls are signed on a local test validator, not devnet. Market data may be a QA fixture.
+            </Text>
+          ) : null}
           <Link href={brandUrl}>Data by CoinGecko API</Link>
         </ScrollView>
       </KeyboardAvoidingView>
@@ -419,6 +436,17 @@ function TermsCard({ challenge, children }: { challenge: Challenge; children: Re
       </Text>
       {children}
     </View>
+  )
+}
+
+function TransactionLink({ signature }: { signature: string }) {
+  const href = network.explorer(signature)
+  return href ? (
+    <Link href={href}>View transaction</Link>
+  ) : (
+    <Text selectable style={styles.body}>
+      Local signature {signature}
+    </Text>
   )
 }
 

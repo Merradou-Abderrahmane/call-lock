@@ -117,3 +117,18 @@ test("SOL uses the highest-reserve established USD pair instead of an unrelated 
   assert.equal(resolved?.pool, deeper);
   assert.equal(resolved?.side, "quote");
 });
+
+test("labels the memo with the configured cluster and keeps devnet as the default", async () => {
+  const { createChallenge } = await import("./calls.ts");
+  const { wallet: owner, ...levels } = terms;
+  assert.match(createChallenge(levels, owner, market, Date.now()).memo, /^Call Lock v1 \| devnet \| /);
+  assert.match(createChallenge(levels, owner, market, Date.now(), "localnet").memo, /^Call Lock v1 \| localnet \| /);
+});
+
+test("only runs a localnet server against a loopback RPC", () => {
+  const stub = { resolve: async () => market, candles: async () => [] };
+  for (const rpcUrl of [undefined, "https://api.devnet.solana.com", "http://10.0.2.2:8899", "http://user:pw@127.0.0.1:8899"]) {
+    assert.throws(() => createCallServer({ cluster: "localnet", rpcUrl, market: stub }), /loopback RPC/);
+  }
+  createCallServer({ cluster: "localnet", rpcUrl: "http://127.0.0.1:8899", market: stub }).close();
+});

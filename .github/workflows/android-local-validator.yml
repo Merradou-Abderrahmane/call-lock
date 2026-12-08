@@ -1,0 +1,166 @@
+name: Android local validator QA
+
+# LOCAL QA ONLY. Signs a Call Lock Memo with fakewallet against a loopback solana-test-validator.
+# No devnet, mainnet or public faucet traffic and no repository secrets. Results are not devnet proof.
+on:
+  push:
+    branches: [qa/local-validator-memo]
+    paths:
+      - .github/workflows/android-local-validator.yml
+      - scripts/android-local-validator-e2e.sh
+      - scripts/android-qa-lib.sh
+      - scripts/local-qa-api.ts
+      - scripts/repack-local-qa-apk.sh
+      - mobile-overlay/**
+      - mobile/src/**
+      - server/**
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  contents: read
+
+concurrency:
+  group: call-lock-local-validator-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # The x86_64 APK verified by the smoke and wallet handoff runs (QA run 48094105304, commit 13802ef).
+  VERIFIED_APK_RUN: "48094105304"
+  VERIFIED_APK_SHA256: 277155a89e323d4bccb14c664d9b869e08fe20000bf892177628ade558854695
+  FAKEWALLET_REF: 738110b43131c604b61b1d099bfe91c22ecb367c
+  AGAVE_CHANNEL: stable
+
+jobs:
+  local:
+    name: Local validator Memo with fakewallet (x86_64, LOCAL QA ONLY)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    steps:
+      - name: Free runner disk for the emulator
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL /usr/local/share/boost
+          df -h / | tail -1
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: mobile/package-lock.json
+      - name: Run backend tests
+        run: npm test
+      - uses: actions/download-artifact@v4
+        with:
+          name: call-lock-android-qa-x86_64
+          path: verified
+          github-token: ${{ github.token }}
+          run-id: ${{ env.VERIFIED_APK_RUN }}
+      - name: Check the verified APK
+        run: echo "$VERIFIED_APK_SHA256  verified/call-lock-qa-x86_64.apk" | sha256sum --check
+      - name: Install mobile dependencies
+        working-directory: mobile
+        run: npm ci
+      - name: Repack the verified APK with the local QA bundle
+        run: |
+          mkdir -p local-qa
+          bash scripts/repack-local-qa-apk.sh verified/call-lock-qa-x86_64.apk mobile local-qa/call-lock-LOCAL-QA-x86_64.apk
+          cd local-qa
+          sha256sum call-lock-LOCAL-QA-x86_64.apk | tee SHA256SUMS
+          printf '%s\n' "LOCAL QA ONLY. Verified APK $VERIFIED_APK_SHA256 from run $VERIFIED_APK_RUN with only" \
+            "assets/index.android.bundle replaced by a localnet build of commit $GITHUB_SHA, re-signed with a throwaway key." > README.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: call-lock-LOCAL-QA-apk-x86_64
+          path: local-qa/
+          if-no-files-found: error
+          retention-days: 14
+      - name: Start a loopback-only Solana test validator
+        run: |
+          sh -c "$(curl -sSfL "https://release.anza.xyz/$AGAVE_CHANNEL/install")"
+          export PATH="$HOME/.local/share/solana/install/active_release/bin:$PATH"
+          echo "$HOME/.local/share/solana/install/active_release/bin" >> "$GITHUB_PATH"
+          solana-test-validator --version
+          nohup solana-test-validator --reset --quiet --ledger "$RUNNER_TEMP/local-ledger" \
+            --bind-address 127.0.0.1 --rpc-port 8899 --faucet-port 9900 > "$RUNNER_TEMP/validator.log" 2>&1 &
+          for _ in $(seq 1 60); do
+            curl -fsS -H 'content-type: application/json' -d '{"jsonrpc":"2.0","id":1,"method":"getHealth"}' \
+              http://127.0.0.1:8899 | grep -q '"ok"' && break
+            sleep 2
+          done
+          solana --url http://127.0.0.1:8899 cluster-version
+          solana --url http://127.0.0.1:8899 program show MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr || \
+            solana --url http://127.0.0.1:8899 account MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr
+          echo "Listening sockets:"
+          sudo ss -ltnp | grep -E 'solana|agave' || true
+          if sudo ss -ltn | awk 'NR>1 {print $4}' | grep -E ':(8899|9900)$' | grep -vE '^(127\.0\.0\.1|\[::1\]):'; then
+            echo "The validator RPC or faucet is not loopback-only." >&2
+            exit 1
+          fi
+      - uses: actions/checkout@v4
+        with:
+          repository: solana-mobile/mobile-wallet-adapter
+          ref: ${{ env.FAKEWALLET_REF }}
+          path: mwa
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: false
+      - name: Build the fakewallet test wallet (MWA v1 protocol flavor)
+        working-directory: mwa/android
+        run: |
+          ./gradlew :fakewallet:assembleV1Debug --no-daemon
+          built=$(find fakewallet/build/outputs/apk -name '*v1*debug*.apk' -print -quit)
+          test -n "$built"
+          cp "$built" "$GITHUB_WORKSPACE/local-qa/fakewallet-debug.apk"
+          sha256sum "$GITHUB_WORKSPACE/local-qa/fakewallet-debug.apk"
+          rm -rf fakewallet/build build .gradle */build
+          pkill -f GradleDaemon || true
+          df -h / | tail -1
+      - name: Start the local QA API (fixture market, no CoinGecko key)
+        env:
+          CALL_LOCK_DB: ${{ runner.temp }}/call-lock-local.sqlite
+        run: |
+          nohup node --experimental-strip-types scripts/local-qa-api.ts > "$RUNNER_TEMP/api.log" 2>&1 &
+          for _ in $(seq 1 30); do
+            curl -fsS http://127.0.0.1:8787/health && exit 0
+            sleep 1
+          done
+          cat "$RUNNER_TEMP/api.log"
+          exit 1
+      - name: Enable KVM on the ephemeral runner
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Run the local wallet flow on an Android 15 emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        env:
+          CALL_LOCK_DB: ${{ runner.temp }}/call-lock-local.sqlite
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis
+          profile: pixel_6
+          disk-size: 6000M
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          disable-animations: true
+          script: bash scripts/android-local-validator-e2e.sh local-qa/call-lock-LOCAL-QA-x86_64.apk local-qa/fakewallet-debug.apk local-results
+      - name: Collect local logs
+        if: always()
+        run: |
+          mkdir -p local-results
+          cp "$RUNNER_TEMP/api.log" local-results/api.log 2>/dev/null || true
+          tail -n 200 "$RUNNER_TEMP/validator.log" > local-results/validator-tail.log 2>/dev/null || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: call-lock-LOCAL-QA-validator-results
+          path: local-results/
+          if-no-files-found: ignore
+          retention-days: 14

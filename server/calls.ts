@@ -23,6 +23,9 @@ export type Challenge = {
   expiresAt: number;
 };
 
+// Devnet is the only published network. Localnet exists for QA against a loopback test validator.
+export type Cluster = "devnet" | "localnet";
+
 export type PublishedCall = Challenge & { signature: string; startsAt: number; endsAt: number };
 
 export type DevnetTransaction = {
@@ -51,15 +54,17 @@ export function parseTerms(body: unknown): { terms: Terms; wallet: string } | nu
   return { terms: { mint, entryLow, entryHigh, targets, stop, hours }, wallet };
 }
 
-export function createChallenge(terms: Terms, wallet: string, market: Market, now: number): Challenge {
+export function createChallenge(
+  terms: Terms, wallet: string, market: Market, now: number, cluster: Cluster = "devnet",
+): Challenge {
   const id = randomUUID();
   const expiresAt = now + 10 * 60_000;
-  const payload = JSON.stringify({ schema: "call-lock/v1", cluster: "solana:devnet", id,
+  const payload = JSON.stringify({ schema: "call-lock/v1", cluster: `solana:${cluster}`, id,
     wallet, mint: terms.mint, pool: market.pool, side: market.side, currency: "usd",
     entryLow: terms.entryLow, entryHigh: terms.entryHigh, targets: terms.targets,
     stop: terms.stop, hours: terms.hours, expiresAt });
   const digest = createHash("sha256").update(payload).digest("hex");
-  return { id, wallet, terms, market, createdAt: now, expiresAt, memo: `Call Lock v1 | devnet | ${id} | ${digest}` };
+  return { id, wallet, terms, market, createdAt: now, expiresAt, memo: `Call Lock v1 | ${cluster} | ${id} | ${digest}` };
 }
 
 export function verifyPublication(
@@ -86,6 +91,6 @@ export async function readDevnetTransaction(url: string, signature: string) {
     signal: AbortSignal.timeout(8000),
   });
   const payload = await response.json() as { result?: DevnetTransaction | null; error?: unknown };
-  if (!response.ok || payload.error || payload.result === undefined) throw new Error("Devnet RPC is temporarily unavailable.");
+  if (!response.ok || payload.error || payload.result === undefined) throw new Error("Solana RPC is temporarily unavailable.");
   return payload.result;
 }

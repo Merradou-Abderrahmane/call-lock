@@ -2,10 +2,20 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { DatabaseSync } from "node:sqlite";
 import { pathToFileURL } from "node:url";
 import { createChallenge, parseTerms, readDevnetTransaction, signaturePattern, verifyPublication,
-  type Challenge, type PublishedCall } from "./calls.ts";
+  type Challenge, type Cluster, type PublishedCall } from "./calls.ts";
 import { createMarketProvider, replayHourlyCloses } from "./market.ts";
 
 const defaultRpc = "https://api.devnet.solana.com";
+
+function isLoopbackUrl(value: string | undefined) {
+  try {
+    const url = new URL(value ?? "");
+    return (url.protocol === "http:" || url.protocol === "https:") &&
+      ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname) && !url.username && !url.password;
+  } catch {
+    return false;
+  }
+}
 const idPattern = /^[0-9a-f-]{36}$/;
 const expiryRetention = 24 * 3_600_000;
 
@@ -34,7 +44,12 @@ export function createCallServer(options: {
   rpcUrl?: string;
   market?: ReturnType<typeof createMarketProvider>;
   transaction?: typeof readDevnetTransaction;
+  cluster?: Cluster;
 } = {}) {
+  const cluster = options.cluster ?? "devnet";
+  if (cluster === "localnet" && !isLoopbackUrl(options.rpcUrl)) {
+    throw new Error("A localnet server needs a loopback RPC URL such as http://127.0.0.1:8899.");
+  }
   const db = new DatabaseSync(options.databasePath ?? ":memory:");
   db.exec(`
     PRAGMA journal_mode = WAL;
@@ -75,7 +90,7 @@ export function createCallServer(options: {
         const pool = await market.resolve(parsed.terms.mint);
         if (!pool) return reply(response, 422, { error: "CoinGecko has no supported pool for this mint." });
         prune.run(now - expiryRetention);
-        const challenge = createChallenge(parsed.terms, parsed.wallet, pool, now);
+        const challenge = createChallenge(parsed.terms, parsed.wallet, pool, now, cluster);
         insert.run(challenge.id, JSON.stringify(challenge), challenge.expiresAt);
         return reply(response, 201, challenge);
       }
