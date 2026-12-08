@@ -41,10 +41,34 @@ fail() {
   exit 1
 }
 
+# Taps Wait on a system "isn't responding" dialog, which slow hosted emulators sometimes show.
+dismiss_anr() {
+  if grep -Fq "isn't responding" "$out/latest.xml" 2>/dev/null || grep -Fq "isn&apos;t responding" "$out/latest.xml" 2>/dev/null; then
+    echo "Dismissing a system not-responding dialog."
+    local point
+    point=$(python3 - "$out/latest.xml" <<'PY'
+import re, sys
+from xml.etree import ElementTree
+for node in ElementTree.parse(sys.argv[1]).getroot().iter("node"):
+    if (node.get("text") or "").casefold() == "wait":
+        x1, y1, x2, y2 = map(int, re.findall(r"\d+", node.get("bounds")))
+        print((x1 + x2) // 2, (y1 + y2) // 2)
+        break
+PY
+)
+    # shellcheck disable=SC2086
+    [ -n "$point" ] && adb shell input tap $point
+    sleep 2
+    return 0
+  fi
+  return 1
+}
+
 wait_for() {
   local expected="$1"
   for _ in $(seq 1 20); do
     if dump && grep -Fqi "$expected" "$out/latest.xml"; then return 0; fi
+    dismiss_anr || true
     sleep 2
   done
   fail "Expected UI text was not found: $expected"
@@ -65,6 +89,7 @@ tap_text() {
   local label="$1"
   for _ in $(seq 1 6); do
     dump || true
+    dismiss_anr && dump || true
     local point
     point=$(python3 - "$out/latest.xml" "$label" <<'PY'
 import re, sys
