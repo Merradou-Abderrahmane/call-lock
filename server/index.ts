@@ -1,0 +1,146 @@
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { DatabaseSync } from "node:sqlite";
+import { pathToFileURL } from "node:url";
+import { createChallenge, parseTerms, readDevnetTransaction, signaturePattern, verifyPublication,
+  type Challenge, type PublishedCall } from "./calls.ts";
+import { createMarketProvider, replayHourlyCloses } from "./market.ts";
+
+const defaultRpc = "https://api.devnet.solana.com";
+const idPattern = /^[0-9a-f-]{36}$/;
+const expiryRetention = 24 * 3_600_000;
+
+function reply(response: ServerResponse, status: number, data: unknown) {
+  response.writeHead(status, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
+  response.end(JSON.stringify(data));
+}
+
+async function readJson(request: IncomingMessage): Promise<unknown> {
+  let size = 0;
+  const chunks: Buffer[] = [];
+  for await (const chunk of request.iterator({ destroyOnReturn: false })) {
+    size += chunk.length;
+    if (size > 8192) {
+      request.resume();
+      throw new Error("Request exceeds 8 KiB.");
+    }
+    chunks.push(chunk);
+  }
+  return JSON.parse(Buffer.concat(chunks).toString("utf8"));
+}
+
+export function createCallServer(options: {
+  coinGeckoKey?: string;
+  databasePath?: string;
+  rpcUrl?: string;
+  market?: ReturnType<typeof createMarketProvider>;
+  transaction?: typeof readDevnetTransaction;
+} = {}) {
+  const db = new DatabaseSync(options.databasePath ?? ":memory:");
+  db.exec(`
+    PRAGMA journal_mode = WAL;
+    CREATE TABLE IF NOT EXISTS calls (
+      id TEXT PRIMARY KEY,
+      challenge TEXT NOT NULL,
+      expires_at INTEGER NOT NULL,
+      signature TEXT UNIQUE,
+      published TEXT
+    ) STRICT;
+  `);
+  const get = db.prepare("SELECT challenge, published FROM calls WHERE id = ?");
+  const insert = db.prepare("INSERT INTO calls (id, challenge, expires_at) VALUES (?, ?, ?)");
+  const publish = db.prepare("UPDATE calls SET signature = ?, published = ? WHERE id = ? AND published IS NULL");
+  const prune = db.prepare("DELETE FROM calls WHERE published IS NULL AND expires_at < ?");
+  const market = options.market ?? createMarketProvider(options.coinGeckoKey ?? "");
+  const transaction = options.transaction ?? readDevnetTransaction;
+  const rpcUrl = options.rpcUrl ?? defaultRpc;
+  let window = 0;
+  let budget = 0;
+
+  const server = createServer(async (request, response) => {
+    const path = request.url?.split("?", 1)[0] ?? "";
+    const method = request.method;
+    if (method === "GET" && path === "/health") return reply(response, 200, { status: "ok" });
+    const now = Date.now();
+    const minute = Math.floor(now / 60_000);
+    if (minute !== window) {
+      window = minute;
+      budget = 0;
+    }
+    if (++budget > 90) return reply(response, 429, { error: "Too many requests. Try again shortly." });
+
+    try {
+      if (method === "POST" && path === "/v1/challenges") {
+        const parsed = parseTerms(await readJson(request).catch(() => null));
+        if (!parsed) return reply(response, 400, { error: "Check the wallet, mint, USD levels and duration." });
+        const pool = await market.resolve(parsed.terms.mint);
+        if (!pool) return reply(response, 422, { error: "CoinGecko has no supported pool for this mint." });
+        prune.run(now - expiryRetention);
+        const challenge = createChallenge(parsed.terms, parsed.wallet, pool, now);
+        insert.run(challenge.id, JSON.stringify(challenge), challenge.expiresAt);
+        return reply(response, 201, challenge);
+      }
+
+      const [, v1, resource, id, action, extra] = path.split("/");
+      if (v1 !== "v1" || resource !== "calls" || !idPattern.test(id ?? "") || extra !== undefined) {
+        return reply(response, 404, { error: "Route not found." });
+      }
+      const row = get.get(id) as { challenge: string; published: string | null } | undefined;
+      const saved: PublishedCall | null = row?.published ? JSON.parse(row.published) : null;
+      if (method === "POST" && action === "confirm") {
+        if (!row) return reply(response, 404, { error: "This challenge is no longer available." });
+        const body = await readJson(request).catch(() => null) as { signature?: unknown } | null;
+        const signature = body?.signature;
+        if (typeof signature !== "string" || !signaturePattern.test(signature)) {
+          return reply(response, 400, { error: "Invalid transaction signature." });
+        }
+        if (saved) return saved.signature === signature ? reply(response, 200, saved)
+          : reply(response, 409, { error: "This call is already locked." });
+
+        // Check the on-chain time, so a valid transaction can be recovered after a lost response.
+        const record = await transaction(rpcUrl, signature);
+        const challenge: Challenge = JSON.parse(row.challenge);
+        if (!record) return now > challenge.expiresAt
+          ? reply(response, 410, { error: "Challenge expired before confirmation." })
+          : reply(response, 202, { status: "pending" });
+        const call = verifyPublication(challenge, signature, record);
+        if (!call) return reply(response, 422, { error: "The confirmed memo does not match this call." });
+        const update = publish.run(signature, JSON.stringify(call), id);
+        if (!update.changes) {
+          const stored = get.get(id) as { published: string };
+          const winner: PublishedCall = JSON.parse(stored.published);
+          return winner.signature === signature ? reply(response, 200, winner)
+            : reply(response, 409, { error: "This call is already locked." });
+        }
+        return reply(response, 200, call);
+      }
+
+      if (method === "GET" && saved) {
+        if (action === undefined) return reply(response, 200, saved);
+        if (action === "replay") {
+          const rows = await market.candles(saved.market, Math.min(now, saved.endsAt));
+          return reply(response, 200, replayHourlyCloses({
+            startsAt: saved.startsAt, expiresAt: saved.endsAt,
+            entry: { kind: "range", low: saved.terms.entryLow, high: saved.terms.entryHigh },
+            targets: saved.terms.targets, stop: saved.terms.stop ?? undefined,
+          }, rows, now));
+        }
+      }
+      return reply(response, 404, { error: "Call not found." });
+    } catch {
+      return reply(response, 503, { error: "Could not complete the request. Try again shortly." });
+    }
+  });
+  server.on("close", () => db.close());
+  return server;
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const server = createCallServer({
+    coinGeckoKey: process.env.COINGECKO_API_KEY,
+    rpcUrl: process.env.SOLANA_DEVNET_RPC_URL,
+    databasePath: process.env.CALL_LOCK_DB ?? "call-lock.sqlite",
+  });
+  server.listen(Number(process.env.PORT ?? 8787), process.env.HOST ?? "127.0.0.1", () => {
+    console.log("Call Lock API listening", server.address());
+  });
+}

@@ -2,6 +2,8 @@
 
 Scope is long-only spot. Track directional views, target predictions and trade plans separately. Store raw-source provenance where permitted, observed and published timestamps, and revisions. Resolve Solana assets by mint. Exclude unresolved assets and unsupported level semantics from scored statistics.
 
+The implemented `hourly-close-v1` slice uses hourly USD closing observations for an explicit entry range, one to three targets and an optional stop. It omits intrahour touches. The API ignores partial and zero-volume bars, stops at a missing interval, and requires a current expiry mark. Portfolio accounting and trade-level evaluation are later scope.
+
 ## Evaluation
 
 - Forward track starts at observed capture. Verified calls start at confirmed commitment. Backfill starts at the published time visible in the import and gets a separate cohort. Unknown historical revisions lower evidence quality.

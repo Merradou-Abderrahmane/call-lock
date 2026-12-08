@@ -4,6 +4,7 @@
   "type": "module",
   "engines": { "node": ">=22" },
   "scripts": {
-    "test": "node --experimental-strip-types --test packages/scoring/spot-replay.test.ts"
+    "test": "node --experimental-strip-types --test packages/scoring/spot-replay.test.ts server/api.test.ts",
+    "start": "node --env-file-if-exists=.env --experimental-strip-types server/index.ts"
   }
 }

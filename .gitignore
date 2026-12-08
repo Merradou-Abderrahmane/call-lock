@@ -11,3 +11,4 @@ coverage/
 *.keystore
 *.p12
 *.log
+*.sqlite*

@@ -1,0 +1,312 @@
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import {
+  ActivityIndicator, Keyboard, KeyboardAvoidingView, Linking, Pressable, ScrollView,
+  Share, StatusBar, StyleSheet, Text, TextInput, View,
+} from "react-native";
+import { SafeAreaView } from "react-native-safe-area-context";
+import { getAddMemoInstruction } from "@solana-program/memo";
+import { useMobileWallet } from "@wallet-ui/react-native-kit";
+import { useIncomingShare } from "expo-sharing";
+import * as SecureStore from "expo-secure-store";
+import { notificationAsync, NotificationFeedbackType } from "expo-haptics";
+import { DMSans_400Regular, DMSans_700Bold, useFonts } from "@expo-google-fonts/dm-sans";
+import { confirm, getCall, getReplay, money, prepare, readSharedText,
+  type Challenge, type Pending, type Published, type Replay, type Terms } from "./api";
+import { ReplayChart } from "./replay-chart";
+
+const SOL = "So11111111111111111111111111111111111111112";
+const receiptKey = "call-lock-receipt";
+const submittedKey = "call-lock-pending";
+const brandUrl = "https://www.coingecko.com/en/api";
+const outcomes: Record<string, string> = {
+  open: "Call active", no_entry: "Entry untouched", stopped: "Stop observed",
+  targets_complete: "All targets observed", expired: "Expired after entry",
+  ambiguous: "Ambiguous sequence", insufficient_data: "Incomplete market evidence",
+  needs_review: "Needs review",
+};
+const defaultDraft = { mint: "", low: "", high: "", targets: "", stop: "" };
+type Phase = "connect" | "prepare" | "sign" | "confirm" | "replay";
+const activity: Record<Phase, string> = {
+  connect: "Connecting wallet…", prepare: "Finding a market pool…", sign: "Waiting for wallet…",
+  confirm: "Checking devnet confirmation…", replay: "Fetching CoinGecko candles…",
+};
+function describeError(error: unknown) {
+  return error instanceof Error ? error.message : "Something went wrong. Try again.";
+}
+
+export function CallLockScreen() {
+  const { account, chain, connect, sendTransactions } = useMobileWallet();
+  const { sharedPayloads, clearSharedPayloads } = useIncomingShare();
+  const [fontReady, fontError] = useFonts({ DMSans_400Regular, DMSans_700Bold });
+  const [draft, setDraft] = useState(defaultDraft);
+  const [hours, setHours] = useState(168);
+  const [source, setSource] = useState("");
+  const [challenge, setChallenge] = useState<Challenge | null>(null);
+  const [pending, setPending] = useState<Pending | null>(null);
+  const [published, setPublished] = useState<Published | null>(null);
+  const [replay, setReplay] = useState<Replay | null>(null);
+  const [restored, setRestored] = useState(false);
+  const [phase, setPhase] = useState<Phase | null>(null);
+  const [error, setError] = useState("");
+  const operation = useRef(false);
+  const sharedText = sharedPayloads.find(payload => !payload.shareType || payload.shareType === "text" ||
+    payload.shareType === "url")?.value;
+
+  useEffect(() => {
+    if (!restored || !sharedText || phase || pending) return;
+    setSource(sharedText.slice(0, 1000));
+    setDraft(readSharedText(sharedText));
+    setPublished(null);
+    setChallenge(null);
+    setReplay(null);
+    setError("");
+    clearSharedPayloads();
+  }, [sharedText, clearSharedPayloads, phase, pending, restored]);
+
+  useEffect(() => {
+    let current = true;
+    async function restore() {
+      const [signed, lastId] = await Promise.all([
+        SecureStore.getItemAsync(submittedKey), SecureStore.getItemAsync(receiptKey),
+      ]);
+      if (!current || operation.current) return;
+      if (signed) {
+        setPending(JSON.parse(signed) as Pending);
+      } else if (lastId) {
+        const lastCall = await getCall(lastId);
+        if (current && !operation.current) setPublished(lastCall);
+      }
+    }
+    void restore().catch(() => undefined).finally(() => {
+      if (current) setRestored(true);
+    });
+    return () => { current = false; };
+    // A new share replaces the visible draft, but a pending transaction remains recoverable.
+  }, []);
+
+  async function run(kind: Phase, work: () => Promise<void>) {
+    if (operation.current) return;
+    operation.current = true;
+    setPhase(kind);
+    setError("");
+    try { await work(); }
+    catch (failure) { setError(describeError(failure)); }
+    finally {
+      operation.current = false;
+      setPhase(null);
+    }
+  }
+
+  async function submitConfirmation(item: Pending) {
+    const result = await confirm(item);
+    if ("status" in result) {
+      setError("Submitted to devnet. Check confirmation in a moment.");
+      return;
+    }
+    setPending(null);
+    setChallenge(null);
+    setPublished(result);
+    void SecureStore.setItemAsync(receiptKey, result.id)
+      .then(() => SecureStore.deleteItemAsync(submittedKey)).catch(() => undefined);
+    void notificationAsync(NotificationFeedbackType.Success).catch(() => undefined);
+  }
+
+  function validateDraft(): Terms {
+    const entryLow = Number(draft.low);
+    const entryHigh = draft.high.trim() ? Number(draft.high) : entryLow;
+    const targets = draft.targets.split(",").map(value => Number(value.trim()));
+    const stop = draft.stop.trim() ? Number(draft.stop) : null;
+    const valid = (value: number) => Number.isFinite(value) && value > 0;
+    if (!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(draft.mint.trim())) throw new Error("Enter the token’s Solana mint address.");
+    if (!valid(entryLow) || !valid(entryHigh) || entryLow > entryHigh) throw new Error("Enter a valid USD entry range.");
+    if (targets.length > 3 || targets.some((target, index) => !valid(target) ||
+      target <= (index ? targets[index - 1] : entryHigh))) throw new Error("Enter one to three increasing targets above the entry.");
+    if (stop !== null && (!valid(stop) || stop >= entryLow)) throw new Error("The optional stop must be below the entry range.");
+    return { mint: draft.mint.trim(), entryLow, entryHigh, targets, stop, hours };
+  }
+
+  function onPrepare() {
+    Keyboard.dismiss();
+    void run(account ? "prepare" : "connect", async () => {
+      validateDraft();
+      if (!account) {
+        await connect();
+        return;
+      }
+      if (chain !== "solana:devnet") throw new Error("Switch the app wallet network to Devnet.");
+      setChallenge(await prepare(validateDraft(), account.address.toString()));
+    });
+  }
+
+  function sign() {
+    if (!challenge) return;
+    void run("sign", async () => {
+      if (chain !== "solana:devnet" || account?.address.toString() !== challenge.wallet) {
+        setChallenge(null);
+        throw new Error("Reconnect the prepared wallet on Devnet and review the call again.");
+      }
+      if (Date.now() >= challenge.expiresAt) {
+        setChallenge(null);
+        throw new Error("This signing request expired. Review the call again.");
+      }
+      const signature = await sendTransactions([getAddMemoInstruction({ memo: challenge.memo })]);
+      const item = { id: challenge.id, signature };
+      setPending(item);
+      await SecureStore.setItemAsync(submittedKey, JSON.stringify(item)).catch(() => undefined);
+      setPhase("confirm");
+      await submitConfirmation(item);
+    });
+  }
+
+  function reset() {
+    setChallenge(null); setPublished(null); setReplay(null); setSource(""); setDraft(defaultDraft); setError("");
+    void SecureStore.deleteItemAsync(receiptKey).catch(() => undefined);
+  }
+
+  const priceField = (label: string, key: keyof typeof defaultDraft, placeholder: string, numeric = false) =>
+    <View style={styles.field}>
+      <Text style={styles.label}>{label}</Text>
+      <TextInput accessibilityLabel={label} value={draft[key]} placeholder={placeholder}
+        placeholderTextColor="#8794a3" editable={!phase} autoCapitalize="none" autoCorrect={false}
+        keyboardType={numeric ? "decimal-pad" : "default"}
+        onChangeText={value => setDraft(old => ({ ...old, [key]: value }))} style={styles.input} />
+    </View>;
+
+  if (!fontReady && !fontError) return <View style={styles.loading}><ActivityIndicator color="#9ecaff" /></View>;
+  return <SafeAreaView style={styles.safe}>
+    <StatusBar barStyle="light-content" />
+    <KeyboardAvoidingView style={styles.safe} behavior="height">
+      <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.content}>
+        <View style={styles.top}>
+          <View style={styles.logo}><Text style={styles.logoText}>↗</Text></View>
+          <Text style={styles.wordmark}>Call Lock</Text>
+          <Text style={styles.network}>DEVNET</Text>
+        </View>
+        <Text style={styles.title}>{published ? "Call locked." : pending ? "Check your lock." : challenge ? "Review the call." : "Lock a spot call."}</Text>
+        {phase && <Text accessibilityLiveRegion="polite" style={styles.progress}>{activity[phase]}</Text>}
+        {!!error && <Text accessibilityLiveRegion="polite" style={styles.error}>{error}</Text>}
+
+        {published ? <>
+          <TermsCard challenge={published}>
+            <Text style={styles.good}>✓ Verified on Solana devnet</Text>
+            <Link href={`https://explorer.solana.com/tx/${published.signature}?cluster=devnet`}>View transaction</Link>
+          </TermsCard>
+          <View style={styles.card}>
+            <Text style={styles.section}>Market replay</Text>
+            <Text style={styles.body}>Hourly USD closes. Intrahour touches are outside this model.</Text>
+            {replay && <>
+              <Text style={styles.good}>{outcomes[replay.status] ?? "Awaiting market evidence"}</Text>
+              <ReplayChart key={replay.asOf} replay={replay} terms={published.terms} />
+            </>}
+            <Button text={replay ? "Refresh replay" : "Load replay"} secondary disabled={!!phase}
+              onPress={() => void run("replay", async () => setReplay(await getReplay(published.id)))} />
+          </View>
+          <Button text="Share call" disabled={!!phase} onPress={() =>
+            void Share.share({ message: `Call Lock · ${published.market.name}\nEntry ${money(published.terms.entryLow)}–${money(published.terms.entryHigh)}\nTargets ${published.terms.targets.map(money).join(" / ")}\nhttps://explorer.solana.com/tx/${published.signature}?cluster=devnet\nData by CoinGecko API` })
+              .catch(failure => setError(describeError(failure)))} />
+          <Button text="New call" secondary disabled={!!phase} onPress={reset} />
+        </> : pending ? <View style={styles.card}>
+          <Text style={styles.body}>Your wallet submitted the transaction. You can check it again without signing twice.</Text>
+          <Link href={`https://explorer.solana.com/tx/${pending.signature}?cluster=devnet`}>View transaction</Link>
+          <Button text="Check confirmation" disabled={!!phase} onPress={() => void run("confirm", () => submitConfirmation(pending))} />
+          <Button text="Dismiss local recovery" secondary disabled={!!phase} onPress={() => {
+            setPending(null);
+            setChallenge(null);
+            setError("");
+            void SecureStore.deleteItemAsync(submittedKey).catch(() => undefined);
+          }} />
+        </View> : challenge ? <>
+          <TermsCard challenge={challenge}>
+            <Text style={styles.body}>The signed Memo commits these levels on devnet. Your wallet pays the network fee.</Text>
+          </TermsCard>
+          <Button text="Approve in wallet" disabled={!!phase} onPress={sign} />
+          <Button text="Edit levels" secondary disabled={!!phase} onPress={() => setChallenge(null)} />
+        </> : <>
+          <Text style={styles.body}>Share a message from another app or enter the levels here. Confirm the numbers before signing.</Text>
+          {source ? <View style={styles.source}><Text style={styles.label}>SHARED MESSAGE</Text>
+            <Text style={styles.body} numberOfLines={3}>{source}</Text></View> : null}
+          <View style={styles.card}>
+            {priceField("Token mint", "mint", "Paste the Solana mint")}
+            <Button text="Use SOL" secondary disabled={!!phase} onPress={() => setDraft(old => ({ ...old, mint: SOL }))} />
+            <View style={styles.row}>
+              {priceField("Entry low · USD", "low", "0.00", true)}
+              {priceField("Entry high · optional", "high", "Same as low", true)}
+            </View>
+            {priceField("Targets · USD", "targets", "Separate up to three with commas")}
+            {priceField("Stop · optional", "stop", "0.00", true)}
+            <Text style={styles.label}>CALL DURATION</Text>
+            <View style={styles.row}>{[24, 72, 168].map(value =>
+              <Pressable key={value} accessibilityRole="button" accessibilityState={{ selected: hours === value }}
+                disabled={!!phase} onPress={() => setHours(value)} style={[styles.chip, hours === value && styles.activeChip]}>
+                <Text style={[styles.label, hours === value && styles.activeText]}>{value / 24} day{value === 24 ? "" : "s"}</Text>
+              </Pressable>)}</View>
+          </View>
+          <Button text={account ? "Review call" : "Connect wallet"} disabled={!!phase || !restored} onPress={onPrepare} />
+        </>}
+        <Link href={brandUrl}>Data by CoinGecko API</Link>
+      </ScrollView>
+    </KeyboardAvoidingView>
+  </SafeAreaView>;
+}
+
+function TermsCard({ challenge, children }: { challenge: Challenge; children: ReactNode }) {
+  const { terms, market } = challenge;
+  return <View style={styles.card}>
+    <Text style={styles.section}>{market.name}</Text>
+    <Text selectable style={styles.body}>{terms.mint}</Text>
+    <Text style={styles.metric}>{money(terms.entryLow)}{terms.entryLow < terms.entryHigh ? `–${money(terms.entryHigh)}` : ""}</Text>
+    <Text style={styles.label}>ENTRY RANGE · USD</Text>
+    <Text style={styles.body}>Targets {terms.targets.map(money).join(" / ")}</Text>
+    <Text style={styles.body}>Stop {terms.stop === null ? "omitted" : money(terms.stop)} · {terms.hours / 24}d duration</Text>
+    {children}
+  </View>;
+}
+
+function Link({ href, children }: { href: string; children: string }) {
+  return <Pressable accessibilityRole="link" style={styles.linkHit}
+    onPress={() => void Linking.openURL(href).catch(() => undefined)}><Text style={styles.link}>{children}</Text></Pressable>;
+}
+
+function Button({ text, onPress, secondary, disabled }: {
+  text: string; onPress: () => void; secondary?: boolean; disabled?: boolean;
+}) {
+  return <Pressable accessibilityRole="button" disabled={disabled} onPress={onPress}
+    style={({ pressed }) => [styles.button, secondary && styles.secondary, (disabled || pressed) && styles.quiet]}>
+    <Text style={[styles.buttonText, secondary && styles.activeText]}>{text}</Text>
+  </Pressable>;
+}
+
+const styles = StyleSheet.create({
+  safe: { flex: 1, backgroundColor: "#0e1013" },
+  loading: { flex: 1, backgroundColor: "#0e1013", justifyContent: "center" },
+  content: { padding: 22, gap: 14, paddingBottom: 28, width: "100%", maxWidth: 620, alignSelf: "center" },
+  top: { flexDirection: "row", gap: 10, alignItems: "center", marginBottom: 10 },
+  logo: { width: 38, height: 38, borderRadius: 14, backgroundColor: "#17354a", alignItems: "center", justifyContent: "center" },
+  logoText: { color: "#9ecaff", fontSize: 22, fontFamily: "DMSans_700Bold" },
+  wordmark: { color: "#edf3fb", fontSize: 18, fontFamily: "DMSans_700Bold", flex: 1 },
+  network: { color: "#a7cde9", backgroundColor: "#1c2c39", borderRadius: 12, paddingVertical: 7, paddingHorizontal: 10,
+    fontSize: 10, fontFamily: "DMSans_700Bold", letterSpacing: 1.1 },
+  title: { color: "#edf3fb", fontSize: 38, lineHeight: 43, fontFamily: "DMSans_700Bold", letterSpacing: -1.5 },
+  section: { color: "#edf3fb", fontSize: 21, fontFamily: "DMSans_700Bold" },
+  body: { color: "#bdc7d4", fontSize: 15, lineHeight: 21, fontFamily: "DMSans_400Regular" },
+  card: { backgroundColor: "#171b22", borderRadius: 28, padding: 17, gap: 12, borderColor: "#2d3641", borderWidth: 1 },
+  source: { backgroundColor: "#1c2831", padding: 14, borderRadius: 20, gap: 4 },
+  field: { minWidth: 0, gap: 5, flexGrow: 1, flexBasis: 0 },
+  label: { color: "#bbc8d7", fontSize: 12, lineHeight: 17, fontFamily: "DMSans_700Bold", letterSpacing: 0.3 },
+  input: { minHeight: 50, color: "#edf3fb", backgroundColor: "#202731", borderRadius: 14, paddingHorizontal: 12,
+    fontFamily: "DMSans_400Regular", fontSize: 16, fontVariant: ["tabular-nums"] },
+  row: { flexDirection: "row", gap: 8 },
+  chip: { minHeight: 48, borderRadius: 16, backgroundColor: "#242c36", justifyContent: "center", alignItems: "center", flex: 1 },
+  activeChip: { backgroundColor: "#153a55", borderColor: "#9ecaff", borderWidth: 1 },
+  activeText: { color: "#b3d6ff" },
+  button: { minHeight: 52, backgroundColor: "#9ecaff", borderRadius: 26, justifyContent: "center", alignItems: "center", paddingHorizontal: 12 },
+  secondary: { backgroundColor: "#263444" },
+  buttonText: { color: "#06243b", fontFamily: "DMSans_700Bold", fontSize: 16, textAlign: "center" },
+  quiet: { opacity: 0.55 },
+  progress: { color: "#a9d3ff", fontFamily: "DMSans_700Bold" },
+  error: { color: "#ffb5ad", backgroundColor: "#392325", padding: 12, borderRadius: 14, fontFamily: "DMSans_400Regular" },
+  good: { color: "#b9f3bc", fontSize: 15, fontFamily: "DMSans_700Bold" },
+  metric: { color: "#edf3fb", fontSize: 30, fontFamily: "DMSans_700Bold", fontVariant: ["tabular-nums"] },
+  link: { color: "#a7caef", fontSize: 13, fontFamily: "DMSans_700Bold" },
+  linkHit: { minHeight: 44, alignSelf: "flex-start", justifyContent: "center" },
+});
