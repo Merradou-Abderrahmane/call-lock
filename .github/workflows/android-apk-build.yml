@@ -1,0 +1,140 @@
+name: Android APK build
+
+on:
+  workflow_call:
+    inputs:
+      abi:
+        description: Android ABI to compile, for example x86_64 or arm64-v8a.
+        required: true
+        type: string
+      api-url:
+        description: Public HTTPS API base URL baked into the bundle, or the loopback default for USB and emulator tests.
+        required: false
+        type: string
+        default: http://127.0.0.1:8787
+
+permissions:
+  contents: read
+
+jobs:
+  apk:
+    name: Compile ${{ inputs.abi }} APK
+    runs-on: ubuntu-24.04
+    timeout-minutes: 80
+    env:
+      EXPO_PUBLIC_API_URL: ${{ inputs.api-url }}
+      EXPO_NO_TELEMETRY: "1"
+      ABI: ${{ inputs.abi }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: mobile/package-lock.json
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: false
+      - name: Record runner capacity
+        run: |
+          echo "CPUs: $(nproc)"
+          free -h
+          df -h "$GITHUB_WORKSPACE" | tail -1
+      - name: Run backend tests
+        run: npm test
+      - name: Install mobile dependencies
+        working-directory: mobile
+        run: npm ci
+      - name: Configure standalone QA package
+        working-directory: mobile
+        run: |
+          node --input-type=module <<'NODE'
+          import { readFileSync, writeFileSync } from "node:fs";
+          const base = new URL(process.env.EXPO_PUBLIC_API_URL);
+          const local = base.origin === "http://127.0.0.1:8787";
+          if (!local && (base.protocol !== "https:" || base.username || base.password || base.search || base.hash)) {
+            throw new Error("The API URL must be a public HTTPS base URL without credentials.");
+          }
+          const config = JSON.parse(readFileSync("app.json", "utf8"));
+          config.expo.android.package = "com.merradou.calllock";
+          writeFileSync("app.json", JSON.stringify(config, null, 2) + "\n");
+          NODE
+      - name: Generate Android project
+        working-directory: mobile
+        run: npx expo prebuild --platform android --no-install
+      - name: Allow loopback for USB and emulator test builds
+        if: env.EXPO_PUBLIC_API_URL == 'http://127.0.0.1:8787'
+        working-directory: mobile/android/app/src/main
+        run: |
+          python3 <<'PY'
+          from pathlib import Path
+          from xml.etree import ElementTree as XML
+          ns = "http://schemas.android.com/apk/res/android"
+          XML.register_namespace("android", ns)
+          tree = XML.parse("AndroidManifest.xml")
+          tree.find("application").set("{" + ns + "}networkSecurityConfig", "@xml/call_lock_network")
+          tree.write("AndroidManifest.xml", encoding="unicode")
+          path = Path("res/xml/call_lock_network.xml")
+          path.parent.mkdir(parents=True, exist_ok=True)
+          path.write_text("""<?xml version="1.0" encoding="utf-8"?>
+          <network-security-config>
+            <base-config cleartextTrafficPermitted="false" />
+            <domain-config cleartextTrafficPermitted="true">
+              <domain includeSubdomains="false">127.0.0.1</domain>
+            </domain-config>
+          </network-security-config>
+          """, encoding="utf-8")
+          PY
+      - name: Compile standalone Android APK
+        working-directory: mobile/android
+        run: ./gradlew :app:assembleRelease --no-daemon "-PreactNativeArchitectures=$ABI"
+      - name: Verify APK package, ABI, embedded bundle and signature
+        shell: bash
+        run: |
+          set -euo pipefail
+          source_apk=$(find mobile/android/app/build/outputs/apk/release -maxdepth 1 -name '*.apk' -print -quit)
+          test -n "$source_apk"
+          build_tools=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)
+          out="call-lock-qa-$ABI.apk"
+          mkdir -p qa
+          if "$build_tools/apksigner" verify "$source_apk"; then
+            cp "$source_apk" "qa/$out"
+          else
+            keytool -genkeypair -noprompt -alias qa -keyalg RSA -keysize 2048 -validity 365 \
+              -dname 'CN=Call Lock QA' -keystore "$RUNNER_TEMP/call-lock-qa.p12" -storepass android
+            "$build_tools/zipalign" -f -P 16 4 "$source_apk" "$RUNNER_TEMP/call-lock-aligned.apk"
+            "$build_tools/apksigner" sign --ks "$RUNNER_TEMP/call-lock-qa.p12" --ks-pass pass:android \
+              --out "qa/$out" "$RUNNER_TEMP/call-lock-aligned.apk"
+          fi
+          "$build_tools/apksigner" verify --verbose --print-certs "qa/$out" | tee qa/signature.txt
+          "$build_tools/aapt2" dump badging "qa/$out" > qa/package.txt
+          grep -F "package: name='com.merradou.calllock'" qa/package.txt
+          grep -F "native-code: '$ABI'" qa/package.txt
+          zipinfo -1 "qa/$out" > qa/contents.txt
+          grep -Fx assets/index.android.bundle qa/contents.txt
+          if grep -E '^lib/' qa/contents.txt | grep -v "^lib/$ABI/"; then
+            echo "Unexpected native libraries outside $ABI" >&2
+            exit 1
+          fi
+          (cd qa && sha256sum "$out" > SHA256SUMS)
+          {
+            echo "### $ABI APK"
+            echo
+            echo "- Package: \`com.merradou.calllock\`, native code \`$ABI\` only"
+            echo "- Embedded JavaScript bundle: \`assets/index.android.bundle\`"
+            echo "- Size: $(stat -c %s "qa/$out") bytes"
+            echo "- SHA-256: \`$(cut -d' ' -f1 qa/SHA256SUMS)\`"
+            echo "- Signer: \`$(grep -m1 'certificate SHA-256 digest' qa/signature.txt | sed 's/.*: //')\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: call-lock-android-qa-${{ inputs.abi }}
+          path: qa/
+          if-no-files-found: error
+          retention-days: 14
