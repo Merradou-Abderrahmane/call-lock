@@ -10,7 +10,7 @@ import { ClusterProvider, useAppCluster } from '@/features/cluster/data-access/c
 import { createClusterProps } from '@/features/cluster/data-access/create-cluster-props'
 import { ShellUiThemeStatusBar } from '@/features/shell/ui/shell-ui-theme-status-bar'
 
-const identity: AppIdentity = { name: 'Mobile', uri: 'mobile://mobile' }
+const identity: AppIdentity = { name: 'Call Lock', uri: 'calllock://call-lock' }
 const queryClient = new QueryClient()
 const clusterConfig = createClusterProps()
 

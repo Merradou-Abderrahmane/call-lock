@@ -1,1 +1,1 @@
-export { CallLockScreen as default } from "../features/call-lock/screen";
+export { CallLockScreen as default } from '../features/call-lock/screen'

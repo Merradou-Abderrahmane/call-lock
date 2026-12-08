@@ -19,7 +19,7 @@
     "ios": {
       "icon": "./assets/expo.icon"
     },
-    "name": "Mobile",
+    "name": "Call Lock",
     "orientation": "portrait",
     "plugins": [
       [
@@ -41,10 +41,20 @@
         }
       ],
       "expo-status-bar",
-      "expo-font"
+      "expo-font",
+      "expo-secure-store",
+      [
+        "expo-sharing",
+        {
+          "android": {
+            "enabled": true,
+            "singleShareMimeTypes": ["text/*"]
+          }
+        }
+      ]
     ],
-    "scheme": "mobile",
-    "slug": "mobile",
+    "scheme": "calllock",
+    "slug": "call-lock",
     "userInterfaceStyle": "automatic",
     "web": {
       "favicon": "./assets/images/favicon.png",

@@ -31,8 +31,18 @@ function AppTabs() {
       }}
     >
       <Tabs.Screen
+        name="call-lock"
+        options={{
+          tabBarIcon: ({ color, focused, size }) => (
+            <Ionicons color={color as string} name={focused ? 'lock-closed' : 'lock-closed-outline'} size={size} />
+          ),
+          title: 'Call Lock',
+        }}
+      />
+      <Tabs.Screen
         name="(wallet)"
         options={{
+          href: null,
           tabBarIcon: ({ color, focused, size }) => (
             <Ionicons color={color as string} name={focused ? 'wallet' : 'wallet-outline'} size={size} />
           ),

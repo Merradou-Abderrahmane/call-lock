@@ -41,3 +41,8 @@ app-example
 # generated native folders
 /ios
 /android
+
+# Agent skills installed by the Solana Mobile CLI
+/.agents
+/.claude
+skills-lock.json
