@@ -91,7 +91,8 @@ export function parseTelegramPage(html: string, channel: string): { posts: Post[
     const time = block.match(/<time[^>]*datetime="([^"]+)"/);
     if (!post || !time || post[1].toLowerCase() !== channel.toLowerCase()) continue;
     const postedAt = Date.parse(time[1]);
-    const body = block.match(/<div class="tgme_widget_message_text[^"]*"[^>]*>([\s\S]*?)<\/div>/);
+    // The post's own text; a reply also carries the quoted post in a "js-message_reply_text" block.
+    const body = block.match(/<div class="tgme_widget_message_text(?:\s[^"]*)?\sjs-message_text(?:\s[^"]*)?"[^>]*>([\s\S]*?)<\/div>/);
     if (!Number.isFinite(postedAt) || !body) continue;
     const links = [...body[1].matchAll(/href="([^"]+)"/g)].map(match => decode(match[1]));
     const text = decode(body[1].replace(/<br\s*\/?>/gi, "\n").replace(/<[^>]+>/g, "")).trim();
@@ -128,7 +129,11 @@ const COIN_NAMES: [RegExp, string][] = [
 // Bidirectional marks that Arabic posts carry around numbers and words.
 const BIDI = /[\u200e\u200f\u202a-\u202e\u2066-\u2069]/g;
 
-const named = (symbol: string) => COIN_NAMES.find(([pattern]) => pattern.test(symbol))?.[1] ?? symbol;
+const named = (input: string) => {
+  // A trading pair such as ETHUSD or SOLUSDT names its base coin.
+  const symbol = input.match(/^([A-Z][A-Z0-9]{1,7}?)(?:USDT|USDC|USD|PERP)$/)?.[1] ?? input;
+  return COIN_NAMES.find(([pattern]) => pattern.test(symbol))?.[1] ?? symbol;
+};
 
 /**
  * The coin a post calls when it has no Solana mint. In order: exactly one $cashtag; exactly one
@@ -145,7 +150,7 @@ function findTicker(text: string): { ticker: string; explicit: boolean } | null 
   if (hashtags.length > 1) return null;
   const headline = text.split("\n").map(line => line.trim()).find(Boolean) ?? "";
   const upper = [...headline.matchAll(/(?<![A-Za-z0-9.])([A-Z][A-Z0-9]{1,9})(?![A-Za-z0-9])/g)]
-    .map(match => match[1]).find(symbol => !NOT_COINS.has(symbol));
+    .map(match => named(match[1])).find(symbol => !NOT_COINS.has(symbol));
   if (upper) return { ticker: upper, explicit: false };
   const arabic = COIN_NAMES.find(([pattern]) => pattern.test(headline));
   return arabic ? { ticker: arabic[1], explicit: false } : null;
@@ -161,8 +166,9 @@ const priceValue = (digits: string, thousands?: string) =>
  */
 export function parseTargetZones(text: string): [number, number][] {
   const clean = text.replace(BIDI, "");
-  const keyword = "(?:\\bTP\\s*[1-5]?|\\btargets?\\b|الهدف|هدفها|هدفه|هدفنا|هدفي|أستهدف|استهدف|نستهدف|🎯)";
-  const pattern = new RegExp(`${keyword}[^0-9$\\n%]{0,40}?(?:\\n[^0-9$\\n%]{0,10}?){0,3}${PRICE}` +
+  const keyword = "(?:\\bTP\\s*[1-5]?|\\btargets?\\b|الهدف|هدفها|هدفه|هدفنا|هدفي|هدف|أستهدف|استهدف|نستهدف|🎯)";
+  // "هدف 1: 1,642" numbers its targets: the index before the colon is not a price.
+  const pattern = new RegExp(`${keyword}[^0-9$\\n%]{0,40}?(?:\\n[^0-9$\\n%]{0,10}?){0,3}(?:\\s*[1-5]\\s*[:：=]\\s*)?${PRICE}` +
     `(?:\\s*(?:[-–—/]|to|إلى|الى)\\s*${PRICE})?`, "giu");
   const zones: [number, number][] = [];
   for (const match of clean.matchAll(pattern)) {
@@ -188,15 +194,22 @@ export function parseCallText(text: string): ParsedCall {
   const targets = [...text.matchAll(new RegExp(`\\b(?:TP|target)\\s*[1-5]?\\s*[:=]?\\s*${number}`, "gi"))]
     .map(match => Number(match[1])).filter(value => value > 0).slice(0, 3);
   const stop = text.match(new RegExp(`\\b(?:SL|stop(?:\\s*loss)?)\\s*[:=]?\\s*${number}`, "i"));
-  const low = entry ? Number(entry[1]) : null;
-  const high = entry ? Number(entry[2] ?? entry[1]) : null;
+  // Arabic levels: "دخول: 1,547 – 1,560" for the entry and "ستوب: 1,529" or "وقف الخسارة" for the stop.
+  const clean = text.replace(BIDI, "");
+  const arabicEntry = entry ? null : clean.match(new RegExp(`(?:دخول|الدخول|منطقة الشراء)\\s*[:：]?\\s*${PRICE}(?:\\s*[-–—/]\\s*${PRICE})?`, "u"));
+  const arabicStop = stop ? null : clean.match(new RegExp(`(?:ستوب|وقف الخسارة|وقف)\\s*[:：]?\\s*${PRICE}`, "u"));
+  const low = entry ? Number(entry[1]) : arabicEntry ? priceValue(arabicEntry[1], arabicEntry[2]) : null;
+  const high = entry ? Number(entry[2] ?? entry[1])
+    : arabicEntry ? (arabicEntry[3] ? priceValue(arabicEntry[3], arabicEntry[4] ?? arabicEntry[2]) : low) : null;
   return {
     mint,
     ticker,
     entryLow: low && high ? Math.min(low, high) : null,
     entryHigh: low && high ? Math.max(low, high) : null,
-    targets,
-    stop: stop ? Number(stop[1]) : null,
+    // A long setup written in Arabic (entry below its targets) is replayed as a plan, like "Entry / TP / SL".
+    targets: targets.length || !arabicEntry || !high || !zones.length || zones[0][0] <= high ? targets
+      : zones.map(zone => zone[0]).filter(value => value > high).slice(0, 3),
+    stop: stop ? Number(stop[1]) : arabicStop ? priceValue(arabicStop[1], arabicStop[2]) : null,
     ...(ticker && zones.length ? { targetZones: zones } : {}),
   };
 }
@@ -367,6 +380,10 @@ export function createAnalystStore(db: DatabaseSync, market: MarketSource, optio
     calls: db.prepare("SELECT * FROM analyst_calls WHERE analyst_id = ? ORDER BY posted_at DESC LIMIT 200"),
     toScore: db.prepare(`SELECT * FROM analyst_calls WHERE analyst_id = ? AND status IN ('pending', 'open')
       ORDER BY posted_at DESC LIMIT ?`),
+    callByUrl: db.prepare("SELECT id, text, parsed FROM analyst_calls WHERE source_url = ?"),
+    deleteCall: db.prepare("DELETE FROM analyst_calls WHERE id = ?"),
+    reparse: db.prepare(`UPDATE analyst_calls SET text = ?, mint = ?, parsed = ?, market = NULL, status = 'pending',
+      score = NULL WHERE id = ?`),
     setScore: db.prepare("UPDATE analyst_calls SET market = ?, status = ?, score = ? WHERE id = ?"),
     cacheGet: db.prepare("SELECT value FROM market_cache WHERE key = ?"),
     cacheSet: db.prepare("INSERT OR REPLACE INTO market_cache (key, value) VALUES (?, ?)"),
@@ -382,6 +399,16 @@ export function createAnalystStore(db: DatabaseSync, market: MarketSource, optio
 
   function addCall(analystId: string, post: Post) {
     const parsed = parseCallText(post.text);
+    const text = post.text.slice(0, MAX_TEXT);
+    // A post seen before is read again, so a better parser corrects the calls it already holds.
+    const known = sql.callByUrl.get(post.url) as { id: string; text: string; parsed: string } | undefined;
+    if (known) {
+      if (!isCall(parsed)) sql.deleteCall.run(known.id);
+      else if (known.text !== text || known.parsed !== JSON.stringify(parsed)) {
+        sql.reparse.run(text, parsed.mint, JSON.stringify(parsed), known.id);
+      }
+      return false;
+    }
     if (!isCall(parsed)) return false;
     const result = sql.insertCall.run(randomUUID(), analystId, post.url, post.postedAt,
       post.text.slice(0, MAX_TEXT), parsed.mint, JSON.stringify(parsed), "pending");

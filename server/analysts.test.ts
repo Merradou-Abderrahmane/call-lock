@@ -29,14 +29,16 @@ test("reads handles, X post times and Telegram posts", () => {
   const result = parseTelegramPage(page("GemCalls_", [
     { id: 41, at: "2026-12-01T10:15:00+00:00", html: `New gem &amp; fresh<br/>CA: <a href="https://pump.fun/coin/${mint}">link</a>` },
     { id: 42, at: "2026-12-01T12:00:00+00:00", html: "gm" },
-  ], 40), "GemCalls_");
+  ], 40).replace('<div class="tgme_widget_message_text js-message_text" dir="auto">gm',
+    `<a class="tgme_widget_message_reply"><div class="tgme_widget_message_text js-message_reply_text" dir="auto">CA ${mint}</div></a>` +
+    '<div class="tgme_widget_message_text js-message_text" dir="auto">gm'), "GemCalls_");
   assert.equal(result.before, 40);
   assert.equal(result.posts.length, 2);
   assert.equal(result.posts[0].url, "https://t.me/GemCalls_/41");
   assert.equal(result.posts[0].postedAt, Date.parse("2026-12-01T10:15:00Z"));
   assert.match(result.posts[0].text, /New gem & fresh\nCA: link/);
   assert.equal(parseCallText(result.posts[0].text).mint, mint);
-  assert.equal(parseCallText(result.posts[1].text).mint, null);
+  assert.equal(parseCallText(result.posts[1].text).mint, null, "a reply's quoted post is not its text");
 });
 
 test("reads levels from a call and ignores SOL and USDC addresses", () => {
@@ -52,6 +54,10 @@ test("reads ticker calls and their target zones, in English and Arabic", () => {
   assert.deepEqual(read("$DUSK looking strong"), { ticker: "DUSK", zones: [] });
   assert.deepEqual(read("$DUSK +102% $REZ +40% $MORPHO +20%"), { ticker: null, zones: [] }, "a recap of several coins is not a call");
   assert.deepEqual(read("$USDT dominance up, $ETH next. Target 4,200"), { ticker: "ETH", zones: [[4200, 4200]] });
+  assert.deepEqual(read("🚨 تحديث | ETHUSD (4H)\nالهدف 2,100"), { ticker: "ETH", zones: [[2100, 2100]] });
+  const levels = parseCallText("ETH\n • 🟢 دخول: 1,547 – 1,560\n • 🎯 هدف 1: 1,642\n • 🎯 هدف 2: 1,663\n • 🔴 ستوب: 1,529 اغلاق 1h");
+  assert.deepEqual([levels.ticker, levels.entryLow, levels.entryHigh, levels.stop, levels.targetZones, levels.targets],
+    ["ETH", 1547, 1560, 1529, [[1642, 1642], [1663, 1663]], [1642, 1663]], "numbered Arabic targets skip their index");
   assert.deepEqual(read("🟢 NEAR | 1D\n\nالهدف التالي سيكون 3.80$"), { ticker: "NEAR", zones: [[3.8, 3.8]] });
   assert.deepEqual(read("\u200f📌 تحديث البتكوين\nUSDT.D هدفها 7.34% – 7.40%\nوهدفها بين:\n\n\u200f🎯 73,500 – 74,000$"),
     { ticker: "BTC", zones: [[73500, 74000]] }, "percentages are not prices");
