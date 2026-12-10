@@ -10,6 +10,36 @@ const USD_REFERENCE_IDS = new Set([
 export const addressPattern = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
 
 export type Market = { mint: string; pool: string; name: string; side: "base" | "quote" };
+/** A coin CoinGecko lists by id, used for calls that name a ticker instead of a Solana mint. */
+export type Coin = { kind: "coin"; id: string; symbol: string; name: string };
+
+const API = "https://pro-api.coingecko.com/api/v3";
+
+/**
+ * Turns CoinGecko price points into hourly rows shaped like OHLCV ([open seconds, o, h, l, close, volume]).
+ * Each row's close is the last price point inside that hour, so the scorer reads it at the hour's end.
+ */
+export function coinChartToRows(chart: { prices?: unknown; total_volumes?: unknown }): unknown[] {
+  const volumes = new Map<number, number>();
+  for (const point of Array.isArray(chart.total_volumes) ? chart.total_volumes : []) {
+    if (Array.isArray(point) && typeof point[0] === "number" && typeof point[1] === "number") {
+      volumes.set(Math.floor(point[0] / HOUR) * HOUR, point[1]);
+    }
+  }
+  const last = new Map<number, { at: number; price: number }>();
+  for (const point of Array.isArray(chart.prices) ? chart.prices : []) {
+    if (!Array.isArray(point)) continue;
+    const [at, price] = point;
+    if (typeof at !== "number" || typeof price !== "number" || !Number.isFinite(price) || price <= 0) continue;
+    const open = Math.floor(at / HOUR) * HOUR;
+    const seen = last.get(open);
+    if (!seen || at >= seen.at) last.set(open, { at, price });
+  }
+  return [...last.entries()].sort((a, b) => a[0] - b[0]).map(([open, { price }]) => {
+    const volume = volumes.get(open);
+    return [open / 1000, price, price, price, price, volume && volume > 0 ? volume : 1];
+  });
+}
 
 export function replayHourlyCloses(plan: SpotPlan, rows: unknown[], now: number) {
   const cutoff = Math.min(plan.expiresAt, now);
@@ -48,9 +78,9 @@ export function replayHourlyCloses(plan: SpotPlan, rows: unknown[], now: number)
 }
 
 export function createMarketProvider(apiKey: string, request: typeof fetch = fetch) {
-  async function get<T>(path: string): Promise<T> {
+  async function get<T>(path: string, base = BASE): Promise<T> {
     if (!apiKey) throw new Error("CoinGecko access is not configured on the server.");
-    const response = await request(BASE + path, {
+    const response = await request(base + path, {
       headers: { "x-cg-pro-api-key": apiKey, accept: "application/json" },
       signal: AbortSignal.timeout(8000),
     });
@@ -91,6 +121,24 @@ export function createMarketProvider(apiKey: string, request: typeof fetch = fet
         `/pools/${market.pool}/ohlcv/hour?${query}`,
       );
       return response.data.attributes.ohlcv_list;
+    },
+    /** Finds the coin with this exact symbol; when several share it, the one with the best market cap rank. */
+    async resolveTicker(symbol: string): Promise<Coin | null> {
+      const response = await get<{ coins?: { id: string; symbol: string; name: string; market_cap_rank: number | null }[] }>(
+        `/search?query=${encodeURIComponent(symbol)}`, API);
+      const matches = (response.coins ?? []).filter(coin => coin.symbol?.toLowerCase() === symbol.toLowerCase());
+      const ranked = matches.filter(coin => typeof coin.market_cap_rank === "number")
+        .sort((a, b) => a.market_cap_rank! - b.market_cap_rank!);
+      const coin = ranked[0] ?? null;
+      return coin ? { kind: "coin", id: coin.id, symbol: coin.symbol.toUpperCase(), name: coin.name } : null;
+    },
+    /** Hourly price rows for a coin over the 200 hours before `end` (CoinGecko returns hourly points for ranges up to 90 days). */
+    async coinCandles(coin: Coin, end: number): Promise<unknown[]> {
+      const to = Math.floor(end / 1000);
+      const query = new URLSearchParams({ vs_currency: "usd", from: String(to - 200 * 3600), to: String(to) });
+      const chart = await get<{ prices?: unknown; total_volumes?: unknown }>(
+        `/coins/${encodeURIComponent(coin.id)}/market_chart/range?${query}`, API);
+      return coinChartToRows(chart);
     },
   };
 }

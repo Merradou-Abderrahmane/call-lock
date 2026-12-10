@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
-import { addressPattern, replayHourlyCloses, type Market } from "./market.ts";
+import { addressPattern, replayHourlyCloses, type Coin, type Market } from "./market.ts";
 
 const HOUR = 3_600_000;
 export const WINDOW_HOURS = 168;
@@ -11,6 +11,10 @@ export type Platform = "telegram" | "x";
 export type Post = { url: string; postedAt: number; text: string };
 export type ParsedCall = {
   mint: string | null;
+  /** Set when the post calls one coin by ticker (for example $DUSK, #ARB or BTC in Arabic) and has no Solana mint. */
+  ticker?: string | null;
+  /** Price zones the post names as targets, low to high. The scorer uses the first one near the call price. */
+  targetZones?: [number, number][];
   entryLow: number | null;
   entryHigh: number | null;
   targets: number[];
@@ -29,11 +33,18 @@ export type CallScore = {
   windowEndsAt: number;
   complete: boolean;
   plan?: { status: string; events: { kind: string; at: number; price: number }[] };
+  /** For a call with a target zone: which way it pointed, and whether a close reached the zone's near edge. */
+  target?: { low: number; high: number; price: number; direction: "up" | "down"; hit: boolean;
+    hoursToHit: number | null; progressPct: number };
+  /** Return in the direction the call pointed (a fall counts as a gain for a call down). */
+  outcomePct?: number;
   series: { at: number; price: number }[];
 };
 export type MarketSource = {
   resolve(mint: string): Promise<Market | null>;
   candles(market: Market, end: number): Promise<unknown[]>;
+  resolveTicker?(symbol: string): Promise<Coin | null>;
+  coinCandles?(coin: Coin, end: number): Promise<unknown[]>;
 };
 
 // ---------- Parsing ----------
@@ -104,10 +115,74 @@ const IGNORED = new Set([
   "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
 ]);
 
+// Symbols that name a dollar stablecoin, a timeframe or trading shorthand, not a coin being called.
+const NOT_COINS = new Set(["USD", "USDT", "USDC", "DAI", "FDUSD", "TUSD", "USDE", "PYUSD", "BUSD", "TP", "SL",
+  "ATH", "ATL", "CEX", "DEX", "AI", "NFT", "DCA", "RSI", "MACD", "EMA", "SMA", "MA", "OI", "ETF", "LONG", "SHORT",
+  "BUY", "SELL", "ENTRY", "TARGET", "STOP", "UPDATE", "ALERT", "NEW", "BREAKING", "NEWS", "PUMP", "DUMP", "GM"]);
+// Coin names written out, in English hashtags or Arabic, mapped to their ticker.
+const COIN_NAMES: [RegExp, string][] = [
+  [/^(?:BITCOIN)$/, "BTC"], [/^(?:ETHEREUM)$/, "ETH"], [/^(?:SOLANA)$/, "SOL"],
+  [/(?:بيتكوين|بتكوين)/, "BTC"], [/(?:إيثيريوم|ايثيريوم|إيثريوم|ايثريوم|الإيثر)/, "ETH"],
+  [/سولانا/, "SOL"], [/ريبل/, "XRP"],
+];
+// Bidirectional marks that Arabic posts carry around numbers and words.
+const BIDI = /[\u200e\u200f\u202a-\u202e\u2066-\u2069]/g;
+
+const named = (symbol: string) => COIN_NAMES.find(([pattern]) => pattern.test(symbol))?.[1] ?? symbol;
+
+/**
+ * The coin a post calls when it has no Solana mint. In order: exactly one $cashtag; exactly one
+ * #hashtag; an upper-case ticker in the post's first line; a coin named in Arabic in its first line.
+ */
+function findTicker(text: string): { ticker: string; explicit: boolean } | null {
+  const distinct = (pattern: RegExp) => [...new Set([...text.matchAll(pattern)]
+    .map(match => named(match[1].toUpperCase())).filter(symbol => !NOT_COINS.has(symbol)))];
+  const cashtags = distinct(/(?<![A-Za-z0-9_$])\$([A-Za-z][A-Za-z0-9]{0,9})(?![A-Za-z0-9_])/g);
+  if (cashtags.length === 1) return { ticker: cashtags[0], explicit: true };
+  if (cashtags.length > 1) return null;
+  const hashtags = distinct(/(?<![A-Za-z0-9_#])#([A-Za-z][A-Za-z0-9]{1,9})(?![A-Za-z0-9_])/g);
+  if (hashtags.length === 1) return { ticker: hashtags[0], explicit: false };
+  if (hashtags.length > 1) return null;
+  const headline = text.split("\n").map(line => line.trim()).find(Boolean) ?? "";
+  const upper = [...headline.matchAll(/(?<![A-Za-z0-9.])([A-Z][A-Z0-9]{1,9})(?![A-Za-z0-9])/g)]
+    .map(match => match[1]).find(symbol => !NOT_COINS.has(symbol));
+  if (upper) return { ticker: upper, explicit: false };
+  const arabic = COIN_NAMES.find(([pattern]) => pattern.test(headline));
+  return arabic ? { ticker: arabic[1], explicit: false } : null;
+}
+
+const PRICE = "\\$?\\s*([0-9]{1,3}(?:,[0-9]{3})+|[0-9]+(?:\\.[0-9]+)?)(?![0-9]|[.,][0-9])\\s*([kK](?![A-Za-z]))?(?!\\s*%)\\s*\\$?";
+const priceValue = (digits: string, thousands?: string) =>
+  Number(digits.replace(/,/g, "")) * (thousands ? 1000 : 1);
+
+/**
+ * Price zones a post names as its target, in the order written: "TP 1.2", "target 3", "الهدف : 48K",
+ * "هدفها 94 – 95$", "أستهدف مناطق 3$ – 3.5$" or "🎯 73,500 – 74,000$". Percentages are not prices.
+ */
+export function parseTargetZones(text: string): [number, number][] {
+  const clean = text.replace(BIDI, "");
+  const keyword = "(?:\\bTP\\s*[1-5]?|\\btargets?\\b|الهدف|هدفها|هدفه|هدفنا|هدفي|أستهدف|استهدف|نستهدف|🎯)";
+  const pattern = new RegExp(`${keyword}[^0-9$\\n%]{0,40}?(?:\\n[^0-9$\\n%]{0,10}?){0,3}${PRICE}` +
+    `(?:\\s*(?:[-–—/]|to|إلى|الى)\\s*${PRICE})?`, "giu");
+  const zones: [number, number][] = [];
+  for (const match of clean.matchAll(pattern)) {
+    const first = priceValue(match[1], match[2]);
+    const second = match[3] ? priceValue(match[3], match[4] ?? match[2]) : first;
+    if (first > 0 && second > 0) zones.push([Math.min(first, second), Math.max(first, second)]);
+  }
+  return zones.slice(0, 6);
+}
+
 export function parseCallText(text: string): ParsedCall {
   const candidates = text.match(/(?<![1-9A-HJ-NP-Za-km-z])[1-9A-HJ-NP-Za-km-z]{32,44}(?![1-9A-HJ-NP-Za-km-z])/g) ?? [];
   const mint = candidates.find(value => addressPattern.test(value) && !IGNORED.has(value) &&
     /[0-9]/.test(value) && /[a-z]/.test(value) && /[A-Z]/.test(value)) ?? null;
+  // Without a mint, a post that names one coin is a call on it. A $cashtag names it outright;
+  // a hashtag, a headline ticker or an Arabic coin name counts only with a price target.
+  // A post naming several coins (a recap, a watchlist) is not a single call.
+  const zones = parseTargetZones(text);
+  const found = mint ? null : findTicker(text);
+  const ticker = found && (found.explicit || zones.length) ? found.ticker : null;
   const number = "\\$?([0-9]+(?:\\.[0-9]+)?(?:e[+-]?[0-9]+)?)";
   const entry = text.match(new RegExp(`\\b(?:entry|buy(?: zone)?)\\s*[:=@]?\\s*${number}(?:\\s*[-–]\\s*${number})?`, "i"));
   const targets = [...text.matchAll(new RegExp(`\\b(?:TP|target)\\s*[1-5]?\\s*[:=]?\\s*${number}`, "gi"))]
@@ -117,10 +192,12 @@ export function parseCallText(text: string): ParsedCall {
   const high = entry ? Number(entry[2] ?? entry[1]) : null;
   return {
     mint,
+    ticker,
     entryLow: low && high ? Math.min(low, high) : null,
     entryHigh: low && high ? Math.max(low, high) : null,
     targets,
     stop: stop ? Number(stop[1]) : null,
+    ...(ticker && zones.length ? { targetZones: zones } : {}),
   };
 }
 
@@ -168,6 +245,24 @@ export function scoreCall(call: { postedAt: number } & ParsedCall, rows: unknown
     complete: now >= windowEndsAt + HOUR,
     series: closes,
   };
+  const zone = call.targetZones?.find(([low, high]) =>
+    low >= first.price / 3 && high <= first.price * 3 && (high < first.price || low > first.price));
+  if (zone) {
+    const direction = zone[1] < first.price ? "down" : "up";
+    const price = direction === "down" ? zone[1] : zone[0];
+    const reached = closes.find(point => direction === "down" ? point.price <= price : point.price >= price);
+    const best = direction === "down" ? low.price : peak.price;
+    score.target = {
+      low: zone[0],
+      high: zone[1],
+      price,
+      direction,
+      hit: Boolean(reached),
+      hoursToHit: reached ? Math.round((reached.at - first.at) / HOUR) : null,
+      progressPct: Math.max(0, Math.min(100, round((best - first.price) / (price - first.price) * 100, 1))),
+    };
+    score.outcomePct = direction === "down" ? round(-score.returnPct, 1) : score.returnPct;
+  }
   if (call.targets.length) {
     const replay = replayHourlyCloses({
       startsAt: call.postedAt,
@@ -184,18 +279,32 @@ export function scoreCall(call: { postedAt: number } & ParsedCall, rows: unknown
 
 const round = (value: number, digits: number) => Math.round(value * 10 ** digits) / 10 ** digits;
 
+/** Whether the parsed post names something the scorer can price. */
+export const isCall = (call: ParsedCall) => Boolean(call.mint || call.ticker);
+
 export function summarize(scores: CallScore[]) {
   const sorted = scores.map(score => score.peakMultiple).sort((a, b) => a - b);
   const middle = sorted.length >> 1;
   const median = sorted.length === 0 ? null
     : sorted.length % 2 ? sorted[middle] : round((sorted[middle - 1] + sorted[middle]) / 2, 3);
   const closed = scores.filter(score => score.complete);
+  const outcome = (score: CallScore) => score.outcomePct ?? score.returnPct;
+  // A call with a target zone succeeds when a close reaches the zone; any other call when it reaches 2x.
+  // A call counts once it has succeeded or its window has closed.
+  const succeeded = (score: CallScore) => score.target ? score.target.hit : score.peakMultiple >= 2;
+  const decided = scores.filter(score => succeeded(score) || score.complete);
+  const targeted = scores.filter(score => score.target);
+  const targetDecided = targeted.filter(score => score.target!.hit || score.complete);
   return {
     scored: scores.length,
     medianPeakMultiple: median,
     hit2xRate: scores.length ? round(scores.filter(score => score.peakMultiple >= 2).length / scores.length, 3) : null,
-    winRate: closed.length ? round(closed.filter(score => score.returnPct > 0).length / closed.length, 3) : null,
-    avgReturnPct: closed.length ? round(closed.reduce((sum, score) => sum + score.returnPct, 0) / closed.length, 1) : null,
+    targetCalls: targeted.length,
+    targetHitRate: targetDecided.length
+      ? round(targetDecided.filter(score => score.target!.hit).length / targetDecided.length, 3) : null,
+    hitRate: decided.length ? round(decided.filter(succeeded).length / decided.length, 3) : null,
+    winRate: closed.length ? round(closed.filter(score => outcome(score) > 0).length / closed.length, 3) : null,
+    avgReturnPct: closed.length ? round(closed.reduce((sum, score) => sum + outcome(score), 0) / closed.length, 1) : null,
   };
 }
 
@@ -273,7 +382,7 @@ export function createAnalystStore(db: DatabaseSync, market: MarketSource, optio
 
   function addCall(analystId: string, post: Post) {
     const parsed = parseCallText(post.text);
-    if (!parsed.mint) return false;
+    if (!isCall(parsed)) return false;
     const result = sql.insertCall.run(randomUUID(), analystId, post.url, post.postedAt,
       post.text.slice(0, MAX_TEXT), parsed.mint, JSON.stringify(parsed), "pending");
     return result.changes > 0;
@@ -287,7 +396,7 @@ export function createAnalystStore(db: DatabaseSync, market: MarketSource, optio
       const url = profileUrl("telegram", analyst.handle) + (before ? `?before=${before}` : "");
       const result = parseTelegramPage(await fetchPage(url), analyst.handle);
       for (const post of result.posts) {
-        if (parseCallText(post.text).mint) found++;
+        if (isCall(parseCallText(post.text))) found++;
         if (addCall(analyst.id, post)) added++;
       }
       if (!result.before || result.before === before) break;
@@ -305,7 +414,10 @@ export function createAnalystStore(db: DatabaseSync, market: MarketSource, optio
         const row = rows[index++];
         const parsed: ParsedCall = JSON.parse(row.parsed);
         try {
-          const found = row.market ? JSON.parse(row.market) as Market
+          const ticker = !row.mint && parsed.ticker ? parsed.ticker : null;
+          if (ticker && (!market.resolveTicker || !market.coinCandles)) continue;
+          const found: Market | Coin | null = row.market ? JSON.parse(row.market)
+            : ticker ? await cached(`coin:${ticker}`, true, () => market.resolveTicker!(ticker))
             : await cached(`pool:${row.mint}`, true, () => market.resolve(row.mint!));
           if (!found) {
             sql.setScore.run(null, "unresolved", null, row.id);
@@ -314,8 +426,10 @@ export function createAnalystStore(db: DatabaseSync, market: MarketSource, optio
           const at = now();
           const end = Math.min(at, row.posted_at + (WINDOW_HOURS + 1) * HOUR);
           const done = at >= row.posted_at + (WINDOW_HOURS + 1) * HOUR;
-          const candles = await cached(`ohlcv:${found.pool}:${found.side}:${Math.floor(end / HOUR)}`, done,
-            () => market.candles(found, end));
+          const hour = Math.floor(end / HOUR);
+          const candles = "kind" in found
+            ? await cached(`chart:${found.id}:${hour}`, done, () => market.coinCandles!(found, end))
+            : await cached(`ohlcv:${found.pool}:${found.side}:${hour}`, done, () => market.candles(found, end));
           const score = scoreCall({ postedAt: row.posted_at, ...parsed }, candles, at);
           const status = !score ? (done ? "no_data" : "pending") : score.complete ? "closed" : "open";
           sql.setScore.run(JSON.stringify(found), status, score ? JSON.stringify(score) : null, row.id);
@@ -333,7 +447,11 @@ export function createAnalystStore(db: DatabaseSync, market: MarketSource, optio
     const best = rows.filter(row => row.score)
       .map(row => ({ row, score: JSON.parse(row.score!) as CallScore }))
       .sort((a, b) => b.score.peakMultiple - a.score.peakMultiple)[0];
-    const name = (row: CallRow) => row.market ? (JSON.parse(row.market) as Market).name : null;
+    const name = (row: CallRow) => {
+      if (!row.market) return null;
+      const found = JSON.parse(row.market) as Market | Coin;
+      return "kind" in found ? `${found.name} (${found.symbol})` : found.name;
+    };
     return {
       id: analyst.id,
       platform: analyst.platform,
@@ -356,6 +474,7 @@ export function createAnalystStore(db: DatabaseSync, market: MarketSource, optio
           postedAt: row.posted_at,
           text: row.text.slice(0, 400),
           mint: row.mint,
+          ticker: (JSON.parse(row.parsed) as ParsedCall).ticker ?? null,
           call: JSON.parse(row.parsed) as ParsedCall,
           pool: name(row),
           status: row.status,
@@ -419,7 +538,7 @@ export function createAnalystStore(db: DatabaseSync, market: MarketSource, optio
       if (!analyst) return { status: 404, data: { error: "Analyst not found." } };
       const input = body as { text?: unknown; url?: unknown } | null;
       const text = typeof input?.text === "string" ? input.text.trim().slice(0, MAX_TEXT) : "";
-      if (!text) return { status: 400, data: { error: "Paste the post text with the token address." } };
+      if (!text) return { status: 400, data: { error: "Paste the post text with the token address or $ticker." } };
       let post: Post;
       if (analyst.platform === "x") {
         const status = xStatus(input?.url ?? text.match(/https?:\/\/\S+\/status\/\d+/)?.[0]);
@@ -430,7 +549,9 @@ export function createAnalystStore(db: DatabaseSync, market: MarketSource, optio
       } else {
         return { status: 409, data: { error: "Telegram calls are imported from the channel. Tap refresh." } };
       }
-      if (!parseCallText(text).mint) return { status: 422, data: { error: "No Solana token address found in this post." } };
+      if (!isCall(parseCallText(text))) {
+        return { status: 422, data: { error: "This post names no Solana token address and no single $ticker." } };
+      }
       if (post.postedAt > now() + 60_000) return { status: 400, data: { error: "This post time is in the future." } };
       const added = addCall(analyst.id, post);
       await scorePending(id);

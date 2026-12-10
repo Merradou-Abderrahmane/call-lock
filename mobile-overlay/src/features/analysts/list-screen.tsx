@@ -185,9 +185,9 @@ export function AnalystListScreen() {
                 <Text style={styles.caption}>{analyst.stats.calls} calls</Text>
               </View>
               <View style={styles.stats}>
-                <Stat label="HIT 2X" value={rate(analyst.stats.hit2xRate)} />
+                <Stat label="HIT RATE" value={rate(analyst.stats.hitRate)} />
                 <Stat label="MEDIAN PEAK" value={multiple(analyst.stats.medianPeakMultiple)} />
-                <Stat label="UP AT 7D" value={rate(analyst.stats.winRate)} />
+                <Stat label="RIGHT AT 7D" value={rate(analyst.stats.winRate)} />
               </View>
             </Pressable>
           ))}

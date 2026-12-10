@@ -15,6 +15,16 @@ export type Score = {
   windowEndsAt: number
   complete: boolean
   plan?: { status: string; events: (Point & { kind: string })[] }
+  target?: {
+    low: number
+    high: number
+    price: number
+    direction: 'up' | 'down'
+    hit: boolean
+    hoursToHit: number | null
+    progressPct: number
+  }
+  outcomePct?: number
   series: Point[]
 }
 export type Stats = {
@@ -24,6 +34,9 @@ export type Stats = {
   scored: number
   medianPeakMultiple: number | null
   hit2xRate: number | null
+  targetCalls: number
+  targetHitRate: number | null
+  hitRate: number | null
   winRate: number | null
   avgReturnPct: number | null
   best: { pool: string | null; peakMultiple: number; sourceUrl: string } | null
@@ -34,6 +47,7 @@ export type AnalystCall = {
   postedAt: number
   text: string
   mint: string | null
+  ticker: string | null
   call: { entryLow: number | null; entryHigh: number | null; targets: number[]; stop: number | null }
   pool: string | null
   status: 'pending' | 'open' | 'closed' | 'unresolved' | 'no_data'
@@ -72,11 +86,11 @@ export const percent = (value: number | null | undefined, signed = false) =>
   value == null ? '–' : `${signed && value > 0 ? '+' : ''}${value.toFixed(value % 1 === 0 ? 0 : 1)}%`
 export const rate = (value: number | null | undefined) => (value == null ? '–' : `${Math.round(value * 100)}%`)
 
-/** Ranks analysts by how often their calls reach 2x, then by median peak. */
+/** Ranks analysts by how often their calls hit (the stated target, or 2x when no target), then by median peak. */
 export function rank(analysts: Analyst[]) {
   return [...analysts].sort(
     (a, b) =>
-      (b.stats.hit2xRate ?? -1) - (a.stats.hit2xRate ?? -1) ||
+      (b.stats.hitRate ?? -1) - (a.stats.hitRate ?? -1) ||
       (b.stats.medianPeakMultiple ?? 0) - (a.stats.medianPeakMultiple ?? 0) ||
       b.stats.calls - a.stats.calls,
   )

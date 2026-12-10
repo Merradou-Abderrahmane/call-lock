@@ -3,8 +3,8 @@ import type { AddressInfo } from "node:net";
 import { once } from "node:events";
 import { test } from "node:test";
 import { createCallServer } from "./index.ts";
-import { parseCallText, parseHandle, parseTelegramPage, scoreCall, xStatus } from "./analysts.ts";
-import type { Market } from "./market.ts";
+import { parseCallText, parseHandle, parseTelegramPage, scoreCall, summarize, xStatus } from "./analysts.ts";
+import { coinChartToRows, type Coin, type Market } from "./market.ts";
 
 const hour = 3_600_000;
 const mint = "7GCihgDB8fe6KNjn2MYtkzZcRjQy3t9GHdC8uHYmW2hr";
@@ -41,7 +41,50 @@ test("reads handles, X post times and Telegram posts", () => {
 
 test("reads levels from a call and ignores SOL and USDC addresses", () => {
   const call = parseCallText(`$WIF EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v ${mint}\nEntry 0.010-0.012\nTP1 0.02 TP2 0.03\nSL 0.008`);
-  assert.deepEqual(call, { mint, entryLow: 0.01, entryHigh: 0.012, targets: [0.02, 0.03], stop: 0.008 });
+  assert.deepEqual(call, { mint, ticker: null, entryLow: 0.01, entryHigh: 0.012, targets: [0.02, 0.03], stop: 0.008 });
+});
+
+test("reads ticker calls and their target zones, in English and Arabic", () => {
+  const read = (text: string) => {
+    const call = parseCallText(text);
+    return { ticker: call.ticker, zones: call.targetZones ?? [] };
+  };
+  assert.deepEqual(read("$DUSK looking strong"), { ticker: "DUSK", zones: [] });
+  assert.deepEqual(read("$DUSK +102% $REZ +40% $MORPHO +20%"), { ticker: null, zones: [] }, "a recap of several coins is not a call");
+  assert.deepEqual(read("$USDT dominance up, $ETH next. Target 4,200"), { ticker: "ETH", zones: [[4200, 4200]] });
+  assert.deepEqual(read("🟢 NEAR | 1D\n\nالهدف التالي سيكون 3.80$"), { ticker: "NEAR", zones: [[3.8, 3.8]] });
+  assert.deepEqual(read("\u200f📌 تحديث البتكوين\nUSDT.D هدفها 7.34% – 7.40%\nوهدفها بين:\n\n\u200f🎯 73,500 – 74,000$"),
+    { ticker: "BTC", zones: [[73500, 74000]] }, "percentages are not prices");
+  assert.deepEqual(read("البيتكوين ارتد إلى 60K\n\nالهدف : 48K."), { ticker: "BTC", zones: [[48000, 48000]] });
+  assert.deepEqual(read("🟣 تحليل سولانا | SOL\n🎯 45 / 40$"), { ticker: "SOL", zones: [[40, 45]] });
+  assert.deepEqual(read("تصحيح INJ لم ينتهِ، وما زلت أستهدف مناطق 3$ – 3.5$"), { ticker: "INJ", zones: [[3, 3.5]] });
+  assert.deepEqual(read("🚨 البيتكوين سقط 🚨\nالسيناريو التالي: 81K / 82K"), { ticker: null, zones: [] },
+    "a coin named without a target is not a call");
+  assert.deepEqual(read("🟡 تحليل الذهب | فريم 15M & 1H\nالهدف 4560"), { ticker: null, zones: [] }, "gold is not a coin");
+});
+
+test("turns CoinGecko price points into hourly closes", () => {
+  const rows = coinChartToRows({
+    prices: [[10 * hour + 60_000, 100], [10 * hour + 3_500_000, 101], [11 * hour + 5, 99], [12 * hour, -1]],
+    total_volumes: [[10 * hour + 60_000, 5e6]],
+  });
+  assert.deepEqual(rows, [[36_000, 101, 101, 101, 101, 5e6], [39_600, 99, 99, 99, 99, 1]]);
+});
+
+test("scores a target call in the direction it points", () => {
+  const postedAt = 10 * hour + 15 * 60_000;
+  const bar = (n: number, close: number) => [n * 3600, close, close, close, close, 5];
+  const rows = [bar(10, 60_000), bar(11, 57_000), bar(12, 49_500), bar(13, 47_900), bar(14, 52_000)];
+  const call = { postedAt, mint: null, ticker: "BTC", entryLow: null, entryHigh: null, targets: [], stop: null };
+  const down = scoreCall({ ...call, targetZones: [[94, 95], [48_000, 48_000]] }, rows, 15 * hour, 24)!;
+  assert.deepEqual({ ...down.target }, { low: 48_000, high: 48_000, price: 48_000, direction: "down", hit: true,
+    hoursToHit: 3, progressPct: 100 });
+  assert.equal(down.outcomePct, 13.3);
+  const up = scoreCall({ ...call, targetZones: [[86_000, 88_000]] }, rows, 15 * hour, 24)!;
+  assert.equal(up.target!.direction, "up");
+  assert.equal(up.target!.hit, false);
+  assert.equal(up.target!.progressPct, 0);
+  assert.equal(summarize([down, { ...up, complete: true }]).targetHitRate, 0.5);
 });
 
 test("scores a call from the first hourly close after the post", () => {
@@ -67,6 +110,14 @@ test("adds a Telegram analyst, imports calls, scores them and takes X calls by l
   const server = createCallServer({
     now: () => now,
     market: {
+      resolveTicker: async (symbol: string): Promise<Coin | null> =>
+        symbol === "BTC" ? { kind: "coin", id: "bitcoin", symbol: "BTC", name: "Bitcoin" } : null,
+      coinCandles: async (_coin: Coin, end: number) => {
+        const rows = [];
+        const from = Date.parse("2024-12-07T00:00:00Z");
+        for (let at = from; at < end && at < from + 200 * hour; at += hour) rows.push([at / 1000, 1, 1, 1, 60_000 - (at - from) / hour * 100, 1]);
+        return rows;
+      },
       resolve: async () => market,
       candles: async (_market, end) => {
         candleRequests++;
@@ -111,4 +162,14 @@ test("adds a Telegram analyst, imports calls, scores them and takes X calls by l
   assert.equal(xProfile.calls[0].sourceUrl, "https://x.com/ansem/status/1866000000000000000");
   const list = await (await fetch(`${base}/v1/analysts`)).json();
   assert.equal(list.analysts.length, 2);
+
+  const ticker = await post(`/v1/analysts/${x.id}/calls`, {
+    text: "$BTC heading to 48K. Target 48K", url: "https://x.com/ansem/status/1866000000000000001" });
+  assert.equal(ticker.status, 201);
+  const tickerCall = (await ticker.json()).calls.find((call: { ticker: string | null }) => call.ticker === "BTC");
+  assert.equal(tickerCall.pool, "Bitcoin (BTC)");
+  assert.equal(tickerCall.score.target.direction, "down");
+  assert.equal(tickerCall.score.target.hit, true);
+  assert.equal((await post(`/v1/analysts/${x.id}/calls`, { text: "$A $B $C recap",
+    url: "https://x.com/ansem/status/1866000000000000002" })).status, 422);
 });

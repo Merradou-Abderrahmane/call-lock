@@ -32,7 +32,7 @@ const statusText: Record<AnalystCall['status'], string> = {
   pending: 'Waiting for market data',
   open: 'Window open',
   closed: '7-day window closed',
-  unresolved: 'No CoinGecko pool for this token',
+  unresolved: 'CoinGecko has no market for this coin',
   no_data: 'No candles after the call',
 }
 
@@ -102,8 +102,8 @@ export function AnalystProfileScreen() {
     const { stats } = analyst
     void Share.share({
       message:
-        `${name(analyst)} on Call Lock: ${stats.scored} scored calls, ${rate(stats.hit2xRate)} reached 2x, ` +
-        `median peak ${multiple(stats.medianPeakMultiple)}. Data by CoinGecko API.`,
+        `${name(analyst)} on Call Lock: ${stats.scored} scored calls, ${rate(stats.hitRate)} hit their target ` +
+        `(or 2x when no target was given). Data by CoinGecko API.`,
     }).catch(() => undefined)
   }
 
@@ -137,7 +137,7 @@ export function AnalystProfileScreen() {
               <Link href={analyst.url}>Open the source profile</Link>
               <View style={styles.stats}>
                 <Stat label="CALLS" value={String(stats.calls)} />
-                <Stat label="HIT 2X" value={rate(stats.hit2xRate)} />
+                <Stat label="HIT RATE" value={rate(stats.hitRate)} />
                 <Stat label="MEDIAN PEAK" value={multiple(stats.medianPeakMultiple)} />
                 <Stat
                   label="AVG AT 7D"
@@ -147,7 +147,8 @@ export function AnalystProfileScreen() {
               </View>
               <Text style={styles.caption}>
                 Each call is priced at the first hourly close after the post, then followed for{' '}
-                {analyst.windowHours / 24} days. {stats.open} open, {stats.pending} waiting for data.
+                {analyst.windowHours / 24} days. A call with a price target hits when a close reaches it, in the
+                direction it points; any other call hits at 2x. {stats.open} open, {stats.pending} waiting for data.
               </Text>
               <View style={styles.row}>
                 {analyst.platform === 'telegram' ? (
@@ -191,7 +192,9 @@ export function AnalystProfileScreen() {
           {error ? <Text style={styles.error}>{error}</Text> : null}
 
           {analyst?.calls?.length === 0 ? (
-            <Text style={styles.body}>No token calls found yet. A call needs a Solana token address in the post.</Text>
+            <Text style={styles.body}>
+              No calls found yet. A call names a Solana token address, or one coin with a price target.
+            </Text>
           ) : null}
           {analyst?.calls?.map((call) => {
             const score = call.score
@@ -206,11 +209,32 @@ export function AnalystProfileScreen() {
               >
                 <View style={styles.row}>
                   <Text style={[styles.section, { flex: 1 }]} numberOfLines={1}>
-                    {call.pool ?? `${call.mint?.slice(0, 4)}…${call.mint?.slice(-4)}`}
+                    {call.pool ?? call.ticker ?? `${call.mint?.slice(0, 4)}…${call.mint?.slice(-4)}`}
                   </Text>
                   <Text style={styles.caption}>{when(call.postedAt)}</Text>
                 </View>
-                {score ? (
+                {score?.target ? (
+                  <View style={styles.stats}>
+                    <Stat
+                      label={score.target.direction === 'down' ? 'TARGET ↓' : 'TARGET ↑'}
+                      value={money(score.target.price)}
+                    />
+                    <Stat
+                      label="HIT"
+                      value={
+                        score.target.hit
+                          ? `Yes, ${score.target.hoursToHit}h`
+                          : `${Math.round(score.target.progressPct)}% of the way`
+                      }
+                      tone={score.target.hit ? 'good' : score.complete ? 'bad' : undefined}
+                    />
+                    <Stat
+                      label={score.complete ? 'AT 7D' : 'NOW'}
+                      value={percent(score.outcomePct, true)}
+                      tone={(score.outcomePct ?? 0) >= 0 ? 'good' : 'bad'}
+                    />
+                  </View>
+                ) : score ? (
                   <View style={styles.stats}>
                     <Stat
                       label="PEAK"
@@ -237,7 +261,12 @@ export function AnalystProfileScreen() {
                       <>
                         <PeakChart series={score.series} callPrice={score.callPrice} />
                         <Text style={styles.body}>
-                          Called at {money(score.callPrice)}, peaked at {money(score.peak)} after {score.hoursToPeak}h.{' '}
+                          {score.target
+                            ? `Called at ${money(score.callPrice)}, aiming ${score.target.direction} to ${money(score.target.price)}. ` +
+                              (score.target.hit
+                                ? `A close reached it after ${score.target.hoursToHit}h.`
+                                : `It got ${Math.round(score.target.progressPct)}% of the way.`)
+                            : `Called at ${money(score.callPrice)}, peaked at ${money(score.peak)} after ${score.hoursToPeak}h.`}{' '}
                           {statusText[call.status]}.
                         </Text>
                         {score.plan ? (
