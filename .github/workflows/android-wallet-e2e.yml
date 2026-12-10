@@ -96,7 +96,7 @@ jobs:
         run: |
           if [ -n "$COINGECKO_API_KEY" ]; then
             echo "Market data: live CoinGecko through the backend." | tee -a "$GITHUB_STEP_SUMMARY"
-            nohup node --experimental-strip-types server/index.ts > "$RUNNER_TEMP/api.log" 2>&1 &
+            nohup node --experimental-strip-types server/main.ts > "$RUNNER_TEMP/api.log" 2>&1 &
           else
             echo "Market data: QA FIXTURE (COINGECKO_API_KEY is not available to this run)." | tee -a "$GITHUB_STEP_SUMMARY"
             unset COINGECKO_API_KEY

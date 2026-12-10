@@ -1,6 +1,5 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { DatabaseSync } from "node:sqlite";
-import { pathToFileURL } from "node:url";
 import { createChallenge, parseTerms, readDevnetTransaction, signaturePattern, verifyPublication,
   type Challenge, type Cluster, type PublishedCall } from "./calls.ts";
 import { createMarketProvider, replayHourlyCloses } from "./market.ts";
@@ -147,15 +146,4 @@ export function createCallServer(options: {
   });
   server.on("close", () => db.close());
   return server;
-}
-
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const server = createCallServer({
-    coinGeckoKey: process.env.COINGECKO_API_KEY,
-    rpcUrl: process.env.SOLANA_DEVNET_RPC_URL,
-    databasePath: process.env.CALL_LOCK_DB ?? "call-lock.sqlite",
-  });
-  server.listen(Number(process.env.PORT ?? 8787), process.env.HOST ?? "127.0.0.1", () => {
-    console.log("Call Lock API listening", server.address());
-  });
 }
