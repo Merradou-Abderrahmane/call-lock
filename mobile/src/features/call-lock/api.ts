@@ -28,7 +28,7 @@ export type Replay = {
   asOf: number
 }
 
-async function request<T>(path: string, body?: object): Promise<T> {
+export async function request<T>(path: string, body?: object): Promise<T> {
   if (!apiUrl) throw new Error('Set EXPO_PUBLIC_API_URL to connect to the Call Lock API.')
   const controller = new AbortController()
   const timeout = setTimeout(() => controller.abort(), 12_000)

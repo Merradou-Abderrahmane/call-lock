@@ -1,7 +1,7 @@
 export function redirectSystemPath({ path }: { path: string }) {
-  if (/^expo-sharing(?:[/?]|$)/.test(path)) return '/call-lock'
+  if (/^expo-sharing(?:[/?]|$)/.test(path)) return '/analysts'
   try {
-    return new URL(path).hostname === 'expo-sharing' ? '/call-lock' : path
+    return new URL(path).hostname === 'expo-sharing' ? '/analysts' : path
   } catch {
     return path
   }

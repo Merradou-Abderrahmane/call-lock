@@ -29,7 +29,7 @@ if (!requestedHome || !paths.includes(requestedHome) || (!process.argv[3] && pat
 }
 
 const existingHome = await readFile(requestedHome, "utf8");
-const redirect = "import { Redirect } from 'expo-router'\n\nexport default function Home() {\n  return <Redirect href=\"/call-lock\" />\n}\n";
+const redirect = "import { Redirect } from 'expo-router'\n\nexport default function Home() {\n  return <Redirect href=\"/analysts\" />\n}\n";
 await cp(new URL("../mobile-overlay/src/", import.meta.url), join(project, "src"), { recursive: true });
 if (existingHome !== redirect) await writeFile(requestedHome, redirect);
 
@@ -61,7 +61,20 @@ $2  options={{
 $2    tabBarIcon: ({ color, focused, size }) => (
 $2      <Ionicons color={color as string} name={focused ? 'lock-closed' : 'lock-closed-outline'} size={size} />
 $2    ),
-$2    title: 'Call Lock',
+$2    title: 'Lock a call',
+$2  }}
+$2/>$1`,
+}, {
+  what: "add the Analysts tab",
+  done: 'name="analysts"',
+  find: /(\n(\s*)<Tabs\.Screen\n\s*name="call-lock")/,
+  replace: `\n$2<Tabs.Screen
+$2  name="analysts"
+$2  options={{
+$2    tabBarIcon: ({ color, focused, size }) => (
+$2      <Ionicons color={color as string} name={focused ? 'podium' : 'podium-outline'} size={size} />
+$2    ),
+$2    title: 'Analysts',
 $2  }}
 $2/>$1`,
 }, {
