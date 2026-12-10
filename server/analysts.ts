@@ -189,17 +189,18 @@ export function parseCallText(text: string): ParsedCall {
   const zones = parseTargetZones(text);
   const found = mint ? null : findTicker(text);
   const ticker = found && (found.explicit || zones.length) ? found.ticker : null;
-  const number = "\\$?([0-9]+(?:\\.[0-9]+)?(?:e[+-]?[0-9]+)?)";
+  const number = "\\$?([0-9]{1,3}(?:,[0-9]{3})+(?:\\.[0-9]+)?|[0-9]+(?:\\.[0-9]+)?(?:e[+-]?[0-9]+)?)(?![0-9]|[.,][0-9])";
+  const value = (digits: string) => Number(digits.replace(/,/g, ""));
   const entry = text.match(new RegExp(`\\b(?:entry|buy(?: zone)?)\\s*[:=@]?\\s*${number}(?:\\s*[-–]\\s*${number})?`, "i"));
   const targets = [...text.matchAll(new RegExp(`\\b(?:TP|target)\\s*[1-5]?\\s*[:=]?\\s*${number}`, "gi"))]
-    .map(match => Number(match[1])).filter(value => value > 0).slice(0, 3);
+    .map(match => value(match[1])).filter(level => level > 0).slice(0, 3);
   const stop = text.match(new RegExp(`\\b(?:SL|stop(?:\\s*loss)?)\\s*[:=]?\\s*${number}`, "i"));
   // Arabic levels: "دخول: 1,547 – 1,560" for the entry and "ستوب: 1,529" or "وقف الخسارة" for the stop.
   const clean = text.replace(BIDI, "");
   const arabicEntry = entry ? null : clean.match(new RegExp(`(?:دخول|الدخول|منطقة الشراء)\\s*[:：]?\\s*${PRICE}(?:\\s*[-–—/]\\s*${PRICE})?`, "u"));
   const arabicStop = stop ? null : clean.match(new RegExp(`(?:ستوب|وقف الخسارة|وقف)\\s*[:：]?\\s*${PRICE}`, "u"));
-  const low = entry ? Number(entry[1]) : arabicEntry ? priceValue(arabicEntry[1], arabicEntry[2]) : null;
-  const high = entry ? Number(entry[2] ?? entry[1])
+  const low = entry ? value(entry[1]) : arabicEntry ? priceValue(arabicEntry[1], arabicEntry[2]) : null;
+  const high = entry ? value(entry[2] ?? entry[1])
     : arabicEntry ? (arabicEntry[3] ? priceValue(arabicEntry[3], arabicEntry[4] ?? arabicEntry[2]) : low) : null;
   return {
     mint,
@@ -209,7 +210,7 @@ export function parseCallText(text: string): ParsedCall {
     // A long setup written in Arabic (entry below its targets) is replayed as a plan, like "Entry / TP / SL".
     targets: targets.length || !arabicEntry || !high || !zones.length || zones[0][0] <= high ? targets
       : zones.map(zone => zone[0]).filter(value => value > high).slice(0, 3),
-    stop: stop ? Number(stop[1]) : arabicStop ? priceValue(arabicStop[1], arabicStop[2]) : null,
+    stop: stop ? value(stop[1]) : arabicStop ? priceValue(arabicStop[1], arabicStop[2]) : null,
     ...(ticker && zones.length ? { targetZones: zones } : {}),
   };
 }

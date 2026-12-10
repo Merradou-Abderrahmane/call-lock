@@ -55,6 +55,7 @@ test("reads ticker calls and their target zones, in English and Arabic", () => {
   assert.deepEqual(read("$DUSK +102% $REZ +40% $MORPHO +20%"), { ticker: null, zones: [] }, "a recap of several coins is not a call");
   assert.deepEqual(read("$USDT dominance up, $ETH next. Target 4,200"), { ticker: "ETH", zones: [[4200, 4200]] });
   assert.deepEqual(read("🚨 تحديث | ETHUSD (4H)\nالهدف 2,100"), { ticker: "ETH", zones: [[2100, 2100]] });
+  assert.deepEqual(parseCallText("ETHUSD\n🎯 Target 1: $1,833\n🎯 Target 2: $1,765").targets, [1833, 1765]);
   const levels = parseCallText("ETH\n • 🟢 دخول: 1,547 – 1,560\n • 🎯 هدف 1: 1,642\n • 🎯 هدف 2: 1,663\n • 🔴 ستوب: 1,529 اغلاق 1h");
   assert.deepEqual([levels.ticker, levels.entryLow, levels.entryHigh, levels.stop, levels.targetZones, levels.targets],
     ["ETH", 1547, 1560, 1529, [[1642, 1642], [1663, 1663]], [1642, 1663]], "numbered Arabic targets skip their index");
