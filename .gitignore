@@ -12,3 +12,4 @@ coverage/
 *.p12
 *.log
 *.sqlite*
+deploy/

@@ -4,7 +4,7 @@ import { once } from "node:events";
 import { test } from "node:test";
 import { createCallServer } from "./index.ts";
 import { createMarketProvider, replayHourlyCloses, type Market } from "./market.ts";
-import { MEMO_PROGRAM, type Challenge, type DevnetTransaction } from "./calls.ts";
+import { MEMO_PROGRAM, MEMO_PROGRAM_V4, verifyPublication, type Challenge, type DevnetTransaction } from "./calls.ts";
 
 const hour = 3_600_000;
 const market: Market = {
@@ -97,4 +97,56 @@ test("the provider fixes the USD orientation to the selected mint and keeps its 
   assert.equal(requests[1].searchParams.get("token"), "quote");
   assert.equal(requests[1].searchParams.get("currency"), "usd");
   assert.equal(requests[1].searchParams.get("include_empty_intervals"), "false");
+});
+
+test("SOL uses the highest-reserve established USD pair instead of an unrelated token pool", async () => {
+  const sol = `solana_${market.mint}`;
+  const usdc = "solana_EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
+  const candidate = (address: string, base: string, quote: string, reserve: string) => ({
+    attributes: { address, name: address, reserve_in_usd: reserve },
+    relationships: { base_token: { data: { id: base } }, quote_token: { data: { id: quote } } },
+  });
+  const shallow = "B".repeat(32);
+  const deeper = "C".repeat(32);
+  const request: typeof fetch = async () => Response.json({ data: [
+    candidate(market.pool, "solana_unrelated", sol, "9000000"),
+    candidate(shallow, sol, usdc, "20000"),
+    candidate(deeper, usdc, sol, "2000000"),
+  ] });
+  const resolved = await createMarketProvider("fixture-only", request).resolve(market.mint);
+  assert.equal(resolved?.pool, deeper);
+  assert.equal(resolved?.side, "quote");
+});
+
+test("labels the memo with the configured cluster and keeps devnet as the default", async () => {
+  const { createChallenge } = await import("./calls.ts");
+  const { wallet: owner, ...levels } = terms;
+  assert.match(createChallenge(levels, owner, market, Date.now()).memo, /^Call Lock v1 \| devnet \| /);
+  assert.match(createChallenge(levels, owner, market, Date.now(), "localnet").memo, /^Call Lock v1 \| localnet \| /);
+});
+
+test("only runs a localnet server against a loopback RPC", () => {
+  const stub = { resolve: async () => market, candles: async () => [] };
+  for (const rpcUrl of [undefined, "https://api.devnet.solana.com", "http://10.0.2.2:8899", "http://user:pw@127.0.0.1:8899"]) {
+    assert.throws(() => createCallServer({ cluster: "localnet", rpcUrl, market: stub }), /loopback RPC/);
+  }
+  createCallServer({ cluster: "localnet", rpcUrl: "http://127.0.0.1:8899", market: stub }).close();
+});
+
+test("accepts the v3 and v4 Memo programs and rejects any other program", async () => {
+  const { createChallenge } = await import("./calls.ts");
+  const { wallet, ...levels } = terms;
+  const signature = "B".repeat(88);
+  const challenge = createChallenge(levels, wallet, market, Date.now());
+  const record = (programId: string): DevnetTransaction => ({
+    blockTime: Math.floor(challenge.createdAt / 1000), meta: { err: null },
+    transaction: { signatures: [signature], message: {
+      accountKeys: [{ pubkey: wallet, signer: true }],
+      instructions: [{ programId, parsed: challenge.memo }],
+    } },
+  });
+  assert.ok(verifyPublication(challenge, signature, record(MEMO_PROGRAM)));
+  assert.ok(verifyPublication(challenge, signature, record(MEMO_PROGRAM_V4)));
+  assert.equal(verifyPublication(challenge, signature, record("Memo1UhkJRfHyvLMcVucJwxXeuD728EqVDDwQDxFMNo")), null);
+  assert.equal(verifyPublication(challenge, signature, record("11111111111111111111111111111111")), null);
 });

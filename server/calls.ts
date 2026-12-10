@@ -2,6 +2,9 @@ import { createHash, randomUUID } from "node:crypto";
 import { addressPattern, type Market } from "./market.ts";
 
 export const MEMO_PROGRAM = "MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr";
+// @solana-program/memo 0.15 builds memos with the v4 program; both v3 and v4 check signers.
+export const MEMO_PROGRAM_V4 = "Memo4c2pN8afCj432Lb7RMVKi9PbQnnW7ewFFaV3oAH";
+const MEMO_PROGRAMS = new Set([MEMO_PROGRAM, MEMO_PROGRAM_V4]);
 export const signaturePattern = /^[1-9A-HJ-NP-Za-km-z]{80,88}$/;
 
 export type Terms = {
@@ -22,6 +25,9 @@ export type Challenge = {
   createdAt: number;
   expiresAt: number;
 };
+
+// Devnet is the only published network. Localnet exists for QA against a loopback test validator.
+export type Cluster = "devnet" | "localnet";
 
 export type PublishedCall = Challenge & { signature: string; startsAt: number; endsAt: number };
 
@@ -51,15 +57,17 @@ export function parseTerms(body: unknown): { terms: Terms; wallet: string } | nu
   return { terms: { mint, entryLow, entryHigh, targets, stop, hours }, wallet };
 }
 
-export function createChallenge(terms: Terms, wallet: string, market: Market, now: number): Challenge {
+export function createChallenge(
+  terms: Terms, wallet: string, market: Market, now: number, cluster: Cluster = "devnet",
+): Challenge {
   const id = randomUUID();
   const expiresAt = now + 10 * 60_000;
-  const payload = JSON.stringify({ schema: "call-lock/v1", cluster: "solana:devnet", id,
+  const payload = JSON.stringify({ schema: "call-lock/v1", cluster: `solana:${cluster}`, id,
     wallet, mint: terms.mint, pool: market.pool, side: market.side, currency: "usd",
     entryLow: terms.entryLow, entryHigh: terms.entryHigh, targets: terms.targets,
     stop: terms.stop, hours: terms.hours, expiresAt });
   const digest = createHash("sha256").update(payload).digest("hex");
-  return { id, wallet, terms, market, createdAt: now, expiresAt, memo: `Call Lock v1 | devnet | ${id} | ${digest}` };
+  return { id, wallet, terms, market, createdAt: now, expiresAt, memo: `Call Lock v1 | ${cluster} | ${id} | ${digest}` };
 }
 
 export function verifyPublication(
@@ -74,7 +82,7 @@ export function verifyPublication(
     !record.meta || record.meta.err !== null || signatures[0] !== signature ||
     !message.accountKeys.some(key => key.signer && key.pubkey === challenge.wallet) ||
     message.instructions.length !== 1 ||
-    !message.instructions.some(ix => ix.programId === MEMO_PROGRAM && ix.parsed === challenge.memo)) return null;
+    !message.instructions.some(ix => MEMO_PROGRAMS.has(ix.programId) && ix.parsed === challenge.memo)) return null;
   return { ...challenge, signature, startsAt, endsAt: startsAt + challenge.terms.hours * 3_600_000 };
 }
 
@@ -86,6 +94,6 @@ export async function readDevnetTransaction(url: string, signature: string) {
     signal: AbortSignal.timeout(8000),
   });
   const payload = await response.json() as { result?: DevnetTransaction | null; error?: unknown };
-  if (!response.ok || payload.error || payload.result === undefined) throw new Error("Devnet RPC is temporarily unavailable.");
+  if (!response.ok || payload.error || payload.result === undefined) throw new Error("Solana RPC is temporarily unavailable.");
   return payload.result;
 }

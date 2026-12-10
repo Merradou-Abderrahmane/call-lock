@@ -1,0 +1,46 @@
+name: Devnet read-only program check
+
+# Read-only JSON-RPC against public Solana Devnet. No keypairs, secrets, airdrops or transactions.
+on:
+  push:
+    branches: [qa/devnet-readonly-check]
+    paths: [.github/workflows/devnet-readonly-check.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Devnet Memo programs and PoW faucet state (read-only)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      RPC: https://api.devnet.solana.com
+      DEVNET_GENESIS: EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG
+    steps:
+      - name: Query Devnet
+        run: |
+          rpc() { curl -sS --max-time 20 -H 'content-type: application/json' -d "$1" "$RPC"; }
+          genesis=$(rpc '{"jsonrpc":"2.0","id":1,"method":"getGenesisHash"}' | jq -r .result)
+          echo "RPC $RPC genesis $genesis"
+          test "$genesis" = "$DEVNET_GENESIS"
+          rpc '{"jsonrpc":"2.0","id":1,"method":"getVersion"}' | jq -c .result
+          account() {
+            rpc "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"getAccountInfo\",\"params\":[\"$1\",{\"encoding\":\"base64\",\"dataSlice\":{\"offset\":0,\"length\":0},\"commitment\":\"confirmed\"}]}" |
+              jq -c --arg label "$2" --arg key "$1" '{label: $label, address: $key, slot: .result.context.slot, exists: (.result.value != null), executable: .result.value.executable, owner: .result.value.owner, lamports: .result.value.lamports}'
+          }
+          {
+            account MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr "Memo program v3"
+            account Memo4c2pN8afCj432Lb7RMVKi9PbQnnW7ewFFaV3oAH "Memo program v4 (@solana-program/memo 0.15 default)"
+            account PoWSNH2hEZogtCg1Zgm51FnkmJperzYDgPK4fvs8taL "proof-of-work-faucet program"
+            account 7QR2Vrhedq3PKUkT25hUaoXCwXr82i6BRds5ZXhfcyzw "PoW faucet spec, difficulty 3, 0.02 SOL"
+            account 6yvwhesLJeE8fNWviosRoUtBP3VFUXE7SEhSP9fFRJ3Z "PoW faucet source, difficulty 3, 0.02 SOL"
+          } | tee devnet-readonly.jsonl
+          jq -s '.' devnet-readonly.jsonl > /dev/null
+          echo '```' >> "$GITHUB_STEP_SUMMARY"; cat devnet-readonly.jsonl >> "$GITHUB_STEP_SUMMARY"; echo '```' >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: devnet-readonly-check
+          path: devnet-readonly.jsonl
+          retention-days: 14

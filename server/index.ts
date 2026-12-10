@@ -1,11 +1,21 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { DatabaseSync } from "node:sqlite";
-import { pathToFileURL } from "node:url";
 import { createChallenge, parseTerms, readDevnetTransaction, signaturePattern, verifyPublication,
-  type Challenge, type PublishedCall } from "./calls.ts";
+  type Challenge, type Cluster, type PublishedCall } from "./calls.ts";
 import { createMarketProvider, replayHourlyCloses } from "./market.ts";
+import { createAnalystStore } from "./analysts.ts";
 
 const defaultRpc = "https://api.devnet.solana.com";
+
+function isLoopbackUrl(value: string | undefined) {
+  try {
+    const url = new URL(value ?? "");
+    return (url.protocol === "http:" || url.protocol === "https:") &&
+      ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname) && !url.username && !url.password;
+  } catch {
+    return false;
+  }
+}
 const idPattern = /^[0-9a-f-]{36}$/;
 const expiryRetention = 24 * 3_600_000;
 
@@ -34,7 +44,14 @@ export function createCallServer(options: {
   rpcUrl?: string;
   market?: ReturnType<typeof createMarketProvider>;
   transaction?: typeof readDevnetTransaction;
+  cluster?: Cluster;
+  fetchPage?: (url: string) => Promise<string>;
+  now?: () => number;
 } = {}) {
+  const cluster = options.cluster ?? "devnet";
+  if (cluster === "localnet" && !isLoopbackUrl(options.rpcUrl)) {
+    throw new Error("A localnet server needs a loopback RPC URL such as http://127.0.0.1:8899.");
+  }
   const db = new DatabaseSync(options.databasePath ?? ":memory:");
   db.exec(`
     PRAGMA journal_mode = WAL;
@@ -53,6 +70,7 @@ export function createCallServer(options: {
   const market = options.market ?? createMarketProvider(options.coinGeckoKey ?? "");
   const transaction = options.transaction ?? readDevnetTransaction;
   const rpcUrl = options.rpcUrl ?? defaultRpc;
+  const analysts = createAnalystStore(db, market, { fetchPage: options.fetchPage, now: options.now });
   let window = 0;
   let budget = 0;
 
@@ -75,12 +93,26 @@ export function createCallServer(options: {
         const pool = await market.resolve(parsed.terms.mint);
         if (!pool) return reply(response, 422, { error: "CoinGecko has no supported pool for this mint." });
         prune.run(now - expiryRetention);
-        const challenge = createChallenge(parsed.terms, parsed.wallet, pool, now);
+        const challenge = createChallenge(parsed.terms, parsed.wallet, pool, now, cluster);
         insert.run(challenge.id, JSON.stringify(challenge), challenge.expiresAt);
         return reply(response, 201, challenge);
       }
 
       const [, v1, resource, id, action, extra] = path.split("/");
+      if (v1 === "v1" && resource === "analysts" && extra === undefined) {
+        const send = (result: { status: number; data: unknown }) => reply(response, result.status, result.data);
+        if (id === undefined || id === "") {
+          if (method === "GET") return send(analysts.list());
+          if (method === "POST") return send(await analysts.add(await readJson(request).catch(() => null)));
+        } else if (idPattern.test(id)) {
+          if (method === "GET" && action === undefined) return send(await analysts.get(id));
+          if (method === "POST" && action === "refresh") return send(await analysts.refresh(id));
+          if (method === "POST" && action === "calls") {
+            return send(await analysts.addPost(id, await readJson(request).catch(() => null)));
+          }
+        }
+        return reply(response, 404, { error: "Route not found." });
+      }
       if (v1 !== "v1" || resource !== "calls" || !idPattern.test(id ?? "") || extra !== undefined) {
         return reply(response, 404, { error: "Route not found." });
       }
@@ -132,15 +164,4 @@ export function createCallServer(options: {
   });
   server.on("close", () => db.close());
   return server;
-}
-
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const server = createCallServer({
-    coinGeckoKey: process.env.COINGECKO_API_KEY,
-    rpcUrl: process.env.SOLANA_DEVNET_RPC_URL,
-    databasePath: process.env.CALL_LOCK_DB ?? "call-lock.sqlite",
-  });
-  server.listen(Number(process.env.PORT ?? 8787), process.env.HOST ?? "127.0.0.1", () => {
-    console.log("Call Lock API listening", server.address());
-  });
 }
