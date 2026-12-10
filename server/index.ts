@@ -3,6 +3,7 @@ import { DatabaseSync } from "node:sqlite";
 import { createChallenge, parseTerms, readDevnetTransaction, signaturePattern, verifyPublication,
   type Challenge, type Cluster, type PublishedCall } from "./calls.ts";
 import { createMarketProvider, replayHourlyCloses } from "./market.ts";
+import { createAnalystStore } from "./analysts.ts";
 
 const defaultRpc = "https://api.devnet.solana.com";
 
@@ -44,6 +45,8 @@ export function createCallServer(options: {
   market?: ReturnType<typeof createMarketProvider>;
   transaction?: typeof readDevnetTransaction;
   cluster?: Cluster;
+  fetchPage?: (url: string) => Promise<string>;
+  now?: () => number;
 } = {}) {
   const cluster = options.cluster ?? "devnet";
   if (cluster === "localnet" && !isLoopbackUrl(options.rpcUrl)) {
@@ -67,6 +70,7 @@ export function createCallServer(options: {
   const market = options.market ?? createMarketProvider(options.coinGeckoKey ?? "");
   const transaction = options.transaction ?? readDevnetTransaction;
   const rpcUrl = options.rpcUrl ?? defaultRpc;
+  const analysts = createAnalystStore(db, market, { fetchPage: options.fetchPage, now: options.now });
   let window = 0;
   let budget = 0;
 
@@ -95,6 +99,20 @@ export function createCallServer(options: {
       }
 
       const [, v1, resource, id, action, extra] = path.split("/");
+      if (v1 === "v1" && resource === "analysts" && extra === undefined) {
+        const send = (result: { status: number; data: unknown }) => reply(response, result.status, result.data);
+        if (id === undefined || id === "") {
+          if (method === "GET") return send(analysts.list());
+          if (method === "POST") return send(await analysts.add(await readJson(request).catch(() => null)));
+        } else if (idPattern.test(id)) {
+          if (method === "GET" && action === undefined) return send(await analysts.get(id));
+          if (method === "POST" && action === "refresh") return send(await analysts.refresh(id));
+          if (method === "POST" && action === "calls") {
+            return send(await analysts.addPost(id, await readJson(request).catch(() => null)));
+          }
+        }
+        return reply(response, 404, { error: "Route not found." });
+      }
       if (v1 !== "v1" || resource !== "calls" || !idPattern.test(id ?? "") || extra !== undefined) {
         return reply(response, 404, { error: "Route not found." });
       }
