@@ -11,6 +11,12 @@ on:
       - scripts/android-wallet-e2e.sh
       - scripts/android-qa-lib.sh
   workflow_dispatch:
+    inputs:
+      api-url:
+        description: Public HTTPS API base URL for an installable build, for example https://calllock.merradou.com. Leave empty for the loopback QA build.
+        required: false
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -31,6 +37,7 @@ jobs:
     uses: ./.github/workflows/android-apk-build.yml
     with:
       abi: arm64-v8a
+      api-url: ${{ inputs.api-url || 'http://127.0.0.1:8787' }}
 
   emulator:
     name: Emulator
