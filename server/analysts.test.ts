@@ -59,6 +59,9 @@ test("reads ticker calls and their target zones, in English and Arabic", () => {
   const levels = parseCallText("ETH\n • 🟢 دخول: 1,547 – 1,560\n • 🎯 هدف 1: 1,642\n • 🎯 هدف 2: 1,663\n • 🔴 ستوب: 1,529 اغلاق 1h");
   assert.deepEqual([levels.ticker, levels.entryLow, levels.entryHigh, levels.stop, levels.targetZones, levels.targets],
     ["ETH", 1547, 1560, 1529, [[1642, 1642], [1663, 1663]], [1642, 1663]], "numbered Arabic targets skip their index");
+  const rif = parseCallText("#rif $rif ✍️\n\nالدخول من السعر الحالي : 0.0370\nالوقف اغلاق يوم اسفل : 0.0328 🛑\nالهدف : 0.0810 🟢");
+  assert.deepEqual([rif.ticker, rif.entryLow, rif.stop, rif.targetZones, rif.targets], ["RIF", 0.037, 0.0328, [[0.081, 0.081]], [0.081]]);
+  assert.equal(parseCallText("بديت اجمع بعملة : $EIGEN\nهدفي فيها لايتجاوز 1x").targetZones, undefined, "1x is a multiple, not a price");
   assert.deepEqual(read("🟢 NEAR | 1D\n\nالهدف التالي سيكون 3.80$"), { ticker: "NEAR", zones: [[3.8, 3.8]] });
   assert.deepEqual(read("\u200f📌 تحديث البتكوين\nUSDT.D هدفها 7.34% – 7.40%\nوهدفها بين:\n\n\u200f🎯 73,500 – 74,000$"),
     { ticker: "BTC", zones: [[73500, 74000]] }, "percentages are not prices");

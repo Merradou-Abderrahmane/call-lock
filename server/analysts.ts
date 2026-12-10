@@ -156,7 +156,7 @@ function findTicker(text: string): { ticker: string; explicit: boolean } | null 
   return arabic ? { ticker: arabic[1], explicit: false } : null;
 }
 
-const PRICE = "\\$?\\s*([0-9]{1,3}(?:,[0-9]{3})+|[0-9]+(?:\\.[0-9]+)?)(?![0-9]|[.,][0-9])\\s*([kK](?![A-Za-z]))?(?!\\s*%)\\s*\\$?";
+const PRICE = "\\$?\\s*([0-9]{1,3}(?:,[0-9]{3})+|[0-9]+(?:\\.[0-9]+)?)(?![0-9]|[.,][0-9])\\s*([kK](?![A-Za-z]))?(?!\\s*[%xX×])\\s*\\$?";
 const priceValue = (digits: string, thousands?: string) =>
   Number(digits.replace(/,/g, "")) * (thousands ? 1000 : 1);
 
@@ -197,8 +197,8 @@ export function parseCallText(text: string): ParsedCall {
   const stop = text.match(new RegExp(`\\b(?:SL|stop(?:\\s*loss)?)\\s*[:=]?\\s*${number}`, "i"));
   // Arabic levels: "دخول: 1,547 – 1,560" for the entry and "ستوب: 1,529" or "وقف الخسارة" for the stop.
   const clean = text.replace(BIDI, "");
-  const arabicEntry = entry ? null : clean.match(new RegExp(`(?:دخول|الدخول|منطقة الشراء)\\s*[:：]?\\s*${PRICE}(?:\\s*[-–—/]\\s*${PRICE})?`, "u"));
-  const arabicStop = stop ? null : clean.match(new RegExp(`(?:ستوب|وقف الخسارة|وقف)\\s*[:：]?\\s*${PRICE}`, "u"));
+  const arabicEntry = entry ? null : clean.match(new RegExp(`(?:دخول|الدخول|منطقة الشراء)[^0-9$\\n]{0,30}?[:：]?\\s*${PRICE}(?:\\s*[-–—/]\\s*${PRICE})?`, "u"));
+  const arabicStop = stop ? null : clean.match(new RegExp(`(?:ستوب|وقف الخسارة|الوقف|وقف)[^0-9$\\n]{0,30}?[:：]?\\s*${PRICE}`, "u"));
   const low = entry ? value(entry[1]) : arabicEntry ? priceValue(arabicEntry[1], arabicEntry[2]) : null;
   const high = entry ? value(entry[2] ?? entry[1])
     : arabicEntry ? (arabicEntry[3] ? priceValue(arabicEntry[3], arabicEntry[4] ?? arabicEntry[2]) : low) : null;
