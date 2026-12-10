@@ -31,7 +31,7 @@ import { Button, Header, Link, PeakChart, Stat, coingeckoUrl, styles } from './u
 const statusText: Record<AnalystCall['status'], string> = {
   pending: 'Waiting for market data',
   open: 'Window open',
-  closed: '7-day window closed',
+  closed: 'Window closed',
   unresolved: 'CoinGecko has no market for this coin',
   no_data: 'No candles after the call',
 }
@@ -140,15 +140,16 @@ export function AnalystProfileScreen() {
                 <Stat label="HIT RATE" value={rate(stats.hitRate)} />
                 <Stat label="MEDIAN PEAK" value={multiple(stats.medianPeakMultiple)} />
                 <Stat
-                  label="AVG AT 7D"
+                  label="AVG AT CLOSE"
                   value={percent(stats.avgReturnPct, true)}
                   tone={stats.avgReturnPct == null ? undefined : stats.avgReturnPct >= 0 ? 'good' : 'bad'}
                 />
               </View>
               <Text style={styles.caption}>
                 Each call is priced at the first hourly close after the post, then followed for{' '}
-                {analyst.windowHours / 24} days. A call with a price target hits when a close reaches it, in the
-                direction it points; any other call hits at 2x. {stats.open} open, {stats.pending} waiting for data.
+                {analyst.windowHours / 24} days, or {(analyst.tickerWindowHours ?? analyst.windowHours) / 24} days for a
+                coin called by ticker. A call with a price target hits when a close reaches it, in the direction it
+                points; any other call hits at 2x. {stats.open} open, {stats.pending} waiting for data.
               </Text>
               <View style={styles.row}>
                 {analyst.platform === 'telegram' ? (
@@ -229,7 +230,7 @@ export function AnalystProfileScreen() {
                       tone={score.target.hit ? 'good' : score.complete ? 'bad' : undefined}
                     />
                     <Stat
-                      label={score.complete ? 'AT 7D' : 'NOW'}
+                      label={score.complete ? `AT ${(score.windowHours ?? analyst.windowHours) / 24}D` : 'NOW'}
                       value={percent(score.outcomePct, true)}
                       tone={(score.outcomePct ?? 0) >= 0 ? 'good' : 'bad'}
                     />
@@ -242,7 +243,7 @@ export function AnalystProfileScreen() {
                       tone={score.peakMultiple >= 2 ? 'good' : undefined}
                     />
                     <Stat
-                      label={score.complete ? 'AT 7D' : 'NOW'}
+                      label={score.complete ? `AT ${(score.windowHours ?? analyst.windowHours) / 24}D` : 'NOW'}
                       value={percent(score.returnPct, true)}
                       tone={score.returnPct >= 0 ? 'good' : 'bad'}
                     />

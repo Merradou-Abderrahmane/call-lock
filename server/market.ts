@@ -132,10 +132,10 @@ export function createMarketProvider(apiKey: string, request: typeof fetch = fet
       const coin = ranked[0] ?? null;
       return coin ? { kind: "coin", id: coin.id, symbol: coin.symbol.toUpperCase(), name: coin.name } : null;
     },
-    /** Hourly price rows for a coin over the 200 hours before `end` (CoinGecko returns hourly points for ranges up to 90 days). */
+    /** Hourly price rows for a coin over the 760 hours before `end`, enough for a 30-day window (CoinGecko returns hourly points for ranges up to 90 days). */
     async coinCandles(coin: Coin, end: number): Promise<unknown[]> {
       const to = Math.floor(end / 1000);
-      const query = new URLSearchParams({ vs_currency: "usd", from: String(to - 200 * 3600), to: String(to) });
+      const query = new URLSearchParams({ vs_currency: "usd", from: String(to - 760 * 3600), to: String(to) });
       const chart = await get<{ prices?: unknown; total_volumes?: unknown }>(
         `/coins/${encodeURIComponent(coin.id)}/market_chart/range?${query}`, API);
       return coinChartToRows(chart);

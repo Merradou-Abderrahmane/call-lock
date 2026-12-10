@@ -4,6 +4,8 @@ import { addressPattern, replayHourlyCloses, type Coin, type Market } from "./ma
 
 const HOUR = 3_600_000;
 export const WINDOW_HOURS = 168;
+/** Ticker calls are usually swing calls, so they are followed for 30 days. */
+export const TICKER_WINDOW_HOURS = 720;
 const MAX_TEXT = 2000;
 const X_EPOCH = 1288834974657n;
 
@@ -31,6 +33,8 @@ export type CallScore = {
   last: number;
   returnPct: number;
   windowEndsAt: number;
+  /** How long this call is followed, in hours. */
+  windowHours?: number;
   complete: boolean;
   plan?: { status: string; events: { kind: string; at: number; price: number }[] };
   /** For a call with a target zone: which way it pointed, and whether a close reached the zone's near edge. */
@@ -256,6 +260,7 @@ export function scoreCall(call: { postedAt: number } & ParsedCall, rows: unknown
     last: last.price,
     returnPct: round((last.price / first.price - 1) * 100, 1),
     windowEndsAt,
+    windowHours,
     complete: now >= windowEndsAt + HOUR,
     series: closes,
   };
@@ -360,6 +365,9 @@ export function createAnalystStore(db: DatabaseSync, market: MarketSource, optio
     CREATE INDEX IF NOT EXISTS analyst_calls_by_analyst ON analyst_calls (analyst_id, posted_at DESC);
     CREATE TABLE IF NOT EXISTS market_cache (key TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT;
   `);
+  // Ticker calls scored before they were followed for 30 days are reopened, so the next view rescores them.
+  db.prepare(`UPDATE analyst_calls SET status = 'open' WHERE mint IS NULL AND status = 'closed'
+    AND json_extract(score, '$.windowEndsAt') - posted_at < ?`).run(TICKER_WINDOW_HOURS * HOUR);
   const now = options.now ?? Date.now;
   const fetchPage = options.fetchPage ?? (async (url: string) => {
     const response = await fetch(url, {
@@ -452,13 +460,14 @@ export function createAnalystStore(db: DatabaseSync, market: MarketSource, optio
             continue;
           }
           const at = now();
-          const end = Math.min(at, row.posted_at + (WINDOW_HOURS + 1) * HOUR);
-          const done = at >= row.posted_at + (WINDOW_HOURS + 1) * HOUR;
+          const hours = "kind" in found ? TICKER_WINDOW_HOURS : WINDOW_HOURS;
+          const end = Math.min(at, row.posted_at + (hours + 1) * HOUR);
+          const done = at >= row.posted_at + (hours + 1) * HOUR;
           const hour = Math.floor(end / HOUR);
           const candles = "kind" in found
             ? await cached(`chart:${found.id}:${hour}`, done, () => market.coinCandles!(found, end))
             : await cached(`ohlcv:${found.pool}:${found.side}:${hour}`, done, () => market.candles(found, end));
-          const score = scoreCall({ postedAt: row.posted_at, ...parsed }, candles, at);
+          const score = scoreCall({ postedAt: row.posted_at, ...parsed }, candles, at, hours);
           const status = !score ? (done ? "no_data" : "pending") : score.complete ? "closed" : "open";
           sql.setScore.run(JSON.stringify(found), status, score ? JSON.stringify(score) : null, row.id);
         } catch {
@@ -510,6 +519,7 @@ export function createAnalystStore(db: DatabaseSync, market: MarketSource, optio
         };
       }) : undefined,
       windowHours: WINDOW_HOURS,
+      tickerWindowHours: TICKER_WINDOW_HOURS,
       model: "hourly-close-v1",
       attribution: "Data by CoinGecko API",
     };

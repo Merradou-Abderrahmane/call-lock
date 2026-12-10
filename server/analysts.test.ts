@@ -97,6 +97,18 @@ test("scores a target call in the direction it points", () => {
   assert.equal(summarize([down, { ...up, complete: true }]).targetHitRate, 0.5);
 });
 
+test("follows a slow target call for 30 days", () => {
+  const bar = (n: number, close: number) => [n * 3600, close, close, close, close, 5];
+  const rows = Array.from({ length: 400 }, (_, n) => bar(n, n < 300 ? 60_000 : 47_000));
+  const call = { postedAt: 15 * 60_000, mint: null, ticker: "BTC", entryLow: null, entryHigh: null, targets: [],
+    stop: null, targetZones: [[48_000, 48_000]] as [number, number][] };
+  assert.equal(scoreCall(call, rows, 500 * hour, 168)!.target!.hit, false);
+  const slow = scoreCall(call, rows, 500 * hour, 720)!;
+  assert.equal(slow.target!.hit, true);
+  assert.equal(slow.windowHours, 720);
+  assert.equal(slow.complete, false);
+});
+
 test("scores a call from the first hourly close after the post", () => {
   const postedAt = 10 * hour + 15 * 60_000;
   const bar = (n: number, close: number) => [n * 3600, close, close, close, close, 5];
@@ -180,6 +192,7 @@ test("adds a Telegram analyst, imports calls, scores them and takes X calls by l
   assert.equal(tickerCall.pool, "Bitcoin (BTC)");
   assert.equal(tickerCall.score.target.direction, "down");
   assert.equal(tickerCall.score.target.hit, true);
+  assert.equal(tickerCall.score.windowHours, 720);
   assert.equal((await post(`/v1/analysts/${x.id}/calls`, { text: "$A $B $C recap",
     url: "https://x.com/ansem/status/1866000000000000002" })).status, 422);
 });

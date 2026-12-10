@@ -13,6 +13,7 @@ export type Score = {
   last: number
   returnPct: number
   windowEndsAt: number
+  windowHours?: number
   complete: boolean
   plan?: { status: string; events: (Point & { kind: string })[] }
   target?: {
@@ -63,6 +64,7 @@ export type Analyst = {
   stats: Stats
   calls?: AnalystCall[]
   windowHours: number
+  tickerWindowHours?: number
   imported?: { found: number; added: number } | null
 }
 
