@@ -51,6 +51,8 @@ export type AnalystCall = {
   ticker: string | null
   call: { entryLow: number | null; entryHigh: number | null; targets: number[]; stop: number | null }
   pool: string | null
+  symbol?: string | null
+  image?: string | null
   status: 'pending' | 'open' | 'closed' | 'unresolved' | 'no_data'
   score: Score | null
 }
@@ -59,6 +61,8 @@ export type Analyst = {
   platform: Platform
   handle: string
   url: string
+  avatarUrl?: string | null
+  coins?: { symbol: string; image: string | null }[]
   addedAt: number
   importedAt: number | null
   stats: Stats

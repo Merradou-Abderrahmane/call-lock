@@ -7,7 +7,6 @@ import {
   Pressable,
   ScrollView,
   Share,
-  StatusBar,
   StyleSheet,
   Text,
   TextInput,
@@ -33,9 +32,12 @@ import {
   type Replay,
   type Terms,
 } from './api'
+import Ionicons from '@expo/vector-icons/Ionicons'
+import { CoinLogo } from '../analysts/ui'
 import { ReplayChart } from './replay-chart'
 import { memoMatchesNetwork, network } from './network'
 import { useAppCluster } from '@/features/cluster/data-access/cluster-provider'
+import { themed, useShade, useThemed } from '@/features/shell/data-access/use-palette'
 
 const SOL = 'So11111111111111111111111111111111111111112'
 const receiptKey = 'call-lock-receipt'
@@ -65,6 +67,8 @@ function describeError(error: unknown) {
 }
 
 export function CallLockScreen() {
+  const styles = useThemed(pickStyles)
+  const shade = useShade()
   const { account, chain, connect, sendTransactions } = useMobileWallet()
   const { cluster: appCluster, setCluster, updateClusterUrl } = useAppCluster()
   const { sharedPayloads, clearSharedPayloads } = useIncomingShare()
@@ -238,7 +242,7 @@ export function CallLockScreen() {
         accessibilityLabel={label}
         value={draft[key]}
         placeholder={placeholder}
-        placeholderTextColor="#8794a3"
+        placeholderTextColor={shade('#8794a3')}
         editable={!phase}
         autoCapitalize="none"
         autoCorrect={false}
@@ -252,17 +256,16 @@ export function CallLockScreen() {
   if (!fontReady && !fontError)
     return (
       <View style={styles.loading}>
-        <ActivityIndicator color="#9ecaff" />
+        <ActivityIndicator color={shade('#9ecaff')} />
       </View>
     )
   return (
     <SafeAreaView style={styles.safe}>
-      <StatusBar barStyle="light-content" />
       <KeyboardAvoidingView style={styles.safe} behavior="height">
         <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.content}>
           <View style={styles.top}>
             <View style={styles.logo}>
-              <Text style={styles.logoText}>↗</Text>
+              <Ionicons name="lock-closed" size={18} color={shade('#9ecaff')} />
             </View>
             <Text style={styles.wordmark}>Call Lock</Text>
             <Text style={styles.network}>{network.badge}</Text>
@@ -418,10 +421,14 @@ export function CallLockScreen() {
 }
 
 function TermsCard({ challenge, children }: { challenge: Challenge; children: ReactNode }) {
+  const styles = useThemed(pickStyles)
   const { terms, market } = challenge
   return (
     <View style={styles.card}>
-      <Text style={styles.section}>{market.name}</Text>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+        <CoinLogo uri={market.image} symbol={market.name.split(' / ')[0]} />
+        <Text style={[styles.section, { flex: 1 }]}>{market.name}</Text>
+      </View>
       <Text selectable style={styles.body}>
         {terms.mint}
       </Text>
@@ -440,6 +447,7 @@ function TermsCard({ challenge, children }: { challenge: Challenge; children: Re
 }
 
 function TransactionLink({ signature }: { signature: string }) {
+  const styles = useThemed(pickStyles)
   const href = network.explorer(signature)
   return href ? (
     <Link href={href}>View transaction</Link>
@@ -451,6 +459,7 @@ function TransactionLink({ signature }: { signature: string }) {
 }
 
 function Link({ href, children }: { href: string; children: string }) {
+  const styles = useThemed(pickStyles)
   return (
     <Pressable
       accessibilityRole="link"
@@ -473,6 +482,7 @@ function Button({
   secondary?: boolean
   disabled?: boolean
 }) {
+  const styles = useThemed(pickStyles)
   return (
     <Pressable
       accessibilityRole="button"
@@ -485,80 +495,89 @@ function Button({
   )
 }
 
-const styles = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: '#0e1013' },
-  loading: { flex: 1, backgroundColor: '#0e1013', justifyContent: 'center' },
-  content: { padding: 22, gap: 14, paddingBottom: 28, width: '100%', maxWidth: 620, alignSelf: 'center' },
-  top: { flexDirection: 'row', gap: 10, alignItems: 'center', marginBottom: 10 },
-  logo: {
-    width: 38,
-    height: 38,
-    borderRadius: 14,
-    backgroundColor: '#17354a',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  logoText: { color: '#9ecaff', fontSize: 22, fontFamily: 'DMSans_700Bold' },
-  wordmark: { color: '#edf3fb', fontSize: 18, fontFamily: 'DMSans_700Bold', flex: 1 },
-  network: {
-    color: '#a7cde9',
-    backgroundColor: '#1c2c39',
-    borderRadius: 12,
-    paddingVertical: 7,
-    paddingHorizontal: 10,
-    fontSize: 10,
-    fontFamily: 'DMSans_700Bold',
-    letterSpacing: 1.1,
-  },
-  title: { color: '#edf3fb', fontSize: 38, lineHeight: 43, fontFamily: 'DMSans_700Bold', letterSpacing: -1.5 },
-  section: { color: '#edf3fb', fontSize: 21, fontFamily: 'DMSans_700Bold' },
-  body: { color: '#bdc7d4', fontSize: 15, lineHeight: 21, fontFamily: 'DMSans_400Regular' },
-  card: { backgroundColor: '#171b22', borderRadius: 28, padding: 17, gap: 12, borderColor: '#2d3641', borderWidth: 1 },
-  source: { backgroundColor: '#1c2831', padding: 14, borderRadius: 20, gap: 4 },
-  field: { minWidth: 0, gap: 5, flexGrow: 1, flexBasis: 0 },
-  label: { color: '#bbc8d7', fontSize: 12, lineHeight: 17, fontFamily: 'DMSans_700Bold', letterSpacing: 0.3 },
-  input: {
-    minHeight: 50,
-    color: '#edf3fb',
-    backgroundColor: '#202731',
-    borderRadius: 14,
-    paddingHorizontal: 12,
-    fontFamily: 'DMSans_400Regular',
-    fontSize: 16,
-    fontVariant: ['tabular-nums'],
-  },
-  row: { flexDirection: 'row', gap: 8 },
-  chip: {
-    minHeight: 48,
-    borderRadius: 16,
-    backgroundColor: '#242c36',
-    justifyContent: 'center',
-    alignItems: 'center',
-    flex: 1,
-  },
-  activeChip: { backgroundColor: '#153a55', borderColor: '#9ecaff', borderWidth: 1 },
-  activeText: { color: '#b3d6ff' },
-  button: {
-    minHeight: 52,
-    backgroundColor: '#9ecaff',
-    borderRadius: 26,
-    justifyContent: 'center',
-    alignItems: 'center',
-    paddingHorizontal: 12,
-  },
-  secondary: { backgroundColor: '#263444' },
-  buttonText: { color: '#06243b', fontFamily: 'DMSans_700Bold', fontSize: 16, textAlign: 'center' },
-  quiet: { opacity: 0.55 },
-  progress: { color: '#a9d3ff', fontFamily: 'DMSans_700Bold' },
-  error: {
-    color: '#ffb5ad',
-    backgroundColor: '#392325',
-    padding: 12,
-    borderRadius: 14,
-    fontFamily: 'DMSans_400Regular',
-  },
-  good: { color: '#b9f3bc', fontSize: 15, fontFamily: 'DMSans_700Bold' },
-  metric: { color: '#edf3fb', fontSize: 30, fontFamily: 'DMSans_700Bold', fontVariant: ['tabular-nums'] },
-  link: { color: '#a7caef', fontSize: 13, fontFamily: 'DMSans_700Bold' },
-  linkHit: { minHeight: 44, alignSelf: 'flex-start', justifyContent: 'center' },
-})
+const pickStyles = themed((c) =>
+  StyleSheet.create({
+    safe: { flex: 1, backgroundColor: c('#0e1013') },
+    loading: { flex: 1, backgroundColor: c('#0e1013'), justifyContent: 'center' },
+    content: { padding: 22, gap: 14, paddingBottom: 28, width: '100%', maxWidth: 620, alignSelf: 'center' },
+    top: { flexDirection: 'row', gap: 10, alignItems: 'center', marginBottom: 10 },
+    logo: {
+      width: 38,
+      height: 38,
+      borderRadius: 14,
+      backgroundColor: c('#17354a'),
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    logoText: { color: c('#9ecaff'), fontSize: 22, fontFamily: 'DMSans_700Bold' },
+    wordmark: { color: c('#edf3fb'), fontSize: 18, fontFamily: 'DMSans_700Bold', flex: 1 },
+    network: {
+      color: c('#a7cde9'),
+      backgroundColor: c('#1c2c39'),
+      borderRadius: 12,
+      paddingVertical: 7,
+      paddingHorizontal: 10,
+      fontSize: 10,
+      fontFamily: 'DMSans_700Bold',
+      letterSpacing: 1.1,
+    },
+    title: { color: c('#edf3fb'), fontSize: 38, lineHeight: 43, fontFamily: 'DMSans_700Bold', letterSpacing: -1.5 },
+    section: { color: c('#edf3fb'), fontSize: 21, fontFamily: 'DMSans_700Bold' },
+    body: { color: c('#bdc7d4'), fontSize: 15, lineHeight: 21, fontFamily: 'DMSans_400Regular' },
+    card: {
+      backgroundColor: c('#171b22'),
+      borderRadius: 28,
+      padding: 17,
+      gap: 12,
+      borderColor: c('#2d3641'),
+      borderWidth: 1,
+    },
+    source: { backgroundColor: c('#1c2831'), padding: 14, borderRadius: 20, gap: 4 },
+    field: { minWidth: 0, gap: 5, flexGrow: 1, flexBasis: 0 },
+    label: { color: c('#bbc8d7'), fontSize: 12, lineHeight: 17, fontFamily: 'DMSans_700Bold', letterSpacing: 0.3 },
+    input: {
+      minHeight: 50,
+      color: c('#edf3fb'),
+      backgroundColor: c('#202731'),
+      borderRadius: 14,
+      paddingHorizontal: 12,
+      fontFamily: 'DMSans_400Regular',
+      fontSize: 16,
+      fontVariant: ['tabular-nums'],
+    },
+    row: { flexDirection: 'row', gap: 8 },
+    chip: {
+      minHeight: 48,
+      borderRadius: 16,
+      backgroundColor: c('#242c36'),
+      justifyContent: 'center',
+      alignItems: 'center',
+      flex: 1,
+    },
+    activeChip: { backgroundColor: c('#153a55'), borderColor: c('#9ecaff'), borderWidth: 1 },
+    activeText: { color: c('#b3d6ff') },
+    button: {
+      minHeight: 52,
+      backgroundColor: c('#9ecaff'),
+      borderRadius: 26,
+      justifyContent: 'center',
+      alignItems: 'center',
+      paddingHorizontal: 12,
+    },
+    secondary: { backgroundColor: c('#263444') },
+    buttonText: { color: c('#06243b'), fontFamily: 'DMSans_700Bold', fontSize: 16, textAlign: 'center' },
+    quiet: { opacity: 0.55 },
+    progress: { color: c('#a9d3ff'), fontFamily: 'DMSans_700Bold' },
+    error: {
+      color: c('#ffb5ad'),
+      backgroundColor: c('#392325'),
+      padding: 12,
+      borderRadius: 14,
+      fontFamily: 'DMSans_400Regular',
+    },
+    good: { color: c('#b9f3bc'), fontSize: 15, fontFamily: 'DMSans_700Bold' },
+    metric: { color: c('#edf3fb'), fontSize: 30, fontFamily: 'DMSans_700Bold', fontVariant: ['tabular-nums'] },
+    link: { color: c('#a7caef'), fontSize: 13, fontFamily: 'DMSans_700Bold' },
+    linkHit: { minHeight: 44, alignSelf: 'flex-start', justifyContent: 'center' },
+  }),
+)

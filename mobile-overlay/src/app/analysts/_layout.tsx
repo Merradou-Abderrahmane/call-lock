@@ -1,5 +1,7 @@
 import { Stack } from 'expo-router'
+import { useShade } from '@/features/shell/data-access/use-palette'
 
 export default function AnalystsLayout() {
-  return <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: '#0e1013' } }} />
+  const shade = useShade()
+  return <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: shade('#0e1013') } }} />
 }

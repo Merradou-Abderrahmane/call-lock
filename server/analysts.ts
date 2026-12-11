@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
-import { addressPattern, replayHourlyCloses, type Coin, type Market } from "./market.ts";
+import { addressPattern, imageUrl, replayHourlyCloses, type Coin, type Market } from "./market.ts";
 
 const HOUR = 3_600_000;
 export const WINDOW_HOURS = 168;
@@ -87,7 +87,8 @@ function decode(text: string) {
 }
 
 /** Reads posts from Telegram's public channel preview (t.me/s/<channel>). */
-export function parseTelegramPage(html: string, channel: string): { posts: Post[]; before: number | null } {
+export function parseTelegramPage(html: string, channel: string):
+  { posts: Post[]; before: number | null; avatar: string | null } {
   const posts: Post[] = [];
   const blocks = html.split(/<div class="tgme_widget_message_wrap/).slice(1);
   for (const block of blocks) {
@@ -108,7 +109,10 @@ export function parseTelegramPage(html: string, channel: string): { posts: Post[
   }
   const before = html.match(/class="tme_messages_more[^"]*"[^>]*data-before="(\d+)"/) ??
     html.match(/data-before="(\d+)"[^>]*class="tme_messages_more/);
-  return { posts, before: before ? Number(before[1]) : null };
+  // The channel photo: the page's og:image, or the image in its header.
+  const photo = html.match(/<meta property="og:image" content="([^"]+)"/) ??
+    html.match(/class="tgme_page_photo_image[^"]*"[^>]*>\s*<img src="([^"]+)"/);
+  return { posts, before: before ? Number(before[1]) : null, avatar: photo ? imageUrl(decode(photo[1])) : null };
 }
 
 // Common program and token-list addresses that show up in posts but are not calls.
@@ -335,6 +339,7 @@ type CallRow = {
 };
 type AnalystRow = {
   id: string; platform: Platform; handle: string; added_at: number; imported_at: number | null;
+  avatar_url?: string | null;
 };
 
 export function createAnalystStore(db: DatabaseSync, market: MarketSource, options: {
@@ -365,6 +370,11 @@ export function createAnalystStore(db: DatabaseSync, market: MarketSource, optio
     CREATE INDEX IF NOT EXISTS analyst_calls_by_analyst ON analyst_calls (analyst_id, posted_at DESC);
     CREATE TABLE IF NOT EXISTS market_cache (key TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT;
   `);
+  const columns = db.prepare("PRAGMA table_info(analysts)").all() as { name: string }[];
+  if (!columns.some(column => column.name === "avatar_url")) db.exec("ALTER TABLE analysts ADD COLUMN avatar_url TEXT");
+  // Markets stored before logos were kept are looked up again on the next view.
+  db.exec(`UPDATE analyst_calls SET market = NULL, status = 'pending' WHERE market IS NOT NULL
+    AND json_type(market, '$.image') IS NULL`);
   // Ticker calls scored before they were followed for 30 days are reopened, so the next view rescores them.
   db.prepare(`UPDATE analyst_calls SET status = 'open' WHERE mint IS NULL AND status = 'closed'
     AND json_extract(score, '$.windowEndsAt') - posted_at < ?`).run(TICKER_WINDOW_HOURS * HOUR);
@@ -384,6 +394,7 @@ export function createAnalystStore(db: DatabaseSync, market: MarketSource, optio
     getAnalyst: db.prepare("SELECT * FROM analysts WHERE id = ?"),
     listAnalysts: db.prepare("SELECT * FROM analysts ORDER BY added_at DESC LIMIT 200"),
     imported: db.prepare("UPDATE analysts SET imported_at = ? WHERE id = ?"),
+    avatar: db.prepare("UPDATE analysts SET avatar_url = ? WHERE id = ?"),
     insertCall: db.prepare(`INSERT OR IGNORE INTO analyst_calls
       (id, analyst_id, source_url, posted_at, text, mint, parsed, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`),
     calls: db.prepare("SELECT * FROM analyst_calls WHERE analyst_id = ? ORDER BY posted_at DESC LIMIT 200"),
@@ -431,6 +442,7 @@ export function createAnalystStore(db: DatabaseSync, market: MarketSource, optio
     for (let page = 0; page < pages; page++) {
       const url = profileUrl("telegram", analyst.handle) + (before ? `?before=${before}` : "");
       const result = parseTelegramPage(await fetchPage(url), analyst.handle);
+      if (page === 0 && result.avatar) sql.avatar.run(result.avatar, analyst.id);
       for (const post of result.posts) {
         if (isCall(parseCallText(post.text))) found++;
         if (addCall(analyst.id, post)) added++;
@@ -453,8 +465,8 @@ export function createAnalystStore(db: DatabaseSync, market: MarketSource, optio
           const ticker = !row.mint && parsed.ticker ? parsed.ticker : null;
           if (ticker && (!market.resolveTicker || !market.coinCandles)) continue;
           const found: Market | Coin | null = row.market ? JSON.parse(row.market)
-            : ticker ? await cached(`coin:${ticker}`, true, () => market.resolveTicker!(ticker))
-            : await cached(`pool:${row.mint}`, true, () => market.resolve(row.mint!));
+            : ticker ? await cached(`coin2:${ticker}`, true, () => market.resolveTicker!(ticker))
+            : await cached(`pool2:${row.mint}`, true, () => market.resolve(row.mint!));
           if (!found) {
             sql.setScore.run(null, "unresolved", null, row.id);
             continue;
@@ -489,6 +501,22 @@ export function createAnalystStore(db: DatabaseSync, market: MarketSource, optio
       const found = JSON.parse(row.market) as Market | Coin;
       return "kind" in found ? `${found.name} (${found.symbol})` : found.name;
     };
+    const symbolOf = (row: CallRow) => {
+      const found = row.market ? JSON.parse(row.market) as Market | Coin : null;
+      if (found && "kind" in found) return found.symbol;
+      return (JSON.parse(row.parsed) as ParsedCall).ticker ?? found?.name.split(" / ")[0] ?? null;
+    };
+    const recentCoins = (list: CallRow[]) => {
+      const seen = new Map<string, { symbol: string; image: string | null }>();
+      for (const row of list) {
+        const symbol = symbolOf(row)?.toUpperCase();
+        if (!symbol || seen.has(symbol)) continue;
+        const found = row.market ? JSON.parse(row.market) as Market | Coin : null;
+        seen.set(symbol, { symbol, image: found?.image ?? null });
+        if (seen.size === 5) break;
+      }
+      return [...seen.values()];
+    };
     return {
       id: analyst.id,
       platform: analyst.platform,
@@ -496,6 +524,9 @@ export function createAnalystStore(db: DatabaseSync, market: MarketSource, optio
       url: profileUrl(analyst.platform, analyst.handle),
       addedAt: analyst.added_at,
       importedAt: analyst.imported_at,
+      avatarUrl: analyst.platform === "x" ? `https://unavatar.io/x/${encodeURIComponent(analyst.handle)}`
+        : analyst.avatar_url ?? null,
+      coins: recentCoins(rows),
       stats: {
         calls: rows.length,
         pending: rows.filter(row => row.status === "pending").length,
@@ -514,6 +545,8 @@ export function createAnalystStore(db: DatabaseSync, market: MarketSource, optio
           ticker: (JSON.parse(row.parsed) as ParsedCall).ticker ?? null,
           call: JSON.parse(row.parsed) as ParsedCall,
           pool: name(row),
+          symbol: symbolOf(row),
+          image: row.market ? (JSON.parse(row.market) as Market | Coin).image ?? null : null,
           status: row.status,
           score,
         };

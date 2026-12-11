@@ -6,7 +6,6 @@ import {
   RefreshControl,
   ScrollView,
   Share,
-  StatusBar,
   Text,
   TextInput,
   View,
@@ -26,7 +25,9 @@ import {
   type Analyst,
   type AnalystCall,
 } from './api'
-import { Button, Header, Link, PeakChart, Stat, coingeckoUrl, styles } from './ui'
+import Ionicons from '@expo/vector-icons/Ionicons'
+import { Avatar, Button, CoinLogo, Header, Link, PeakChart, Pill, Stat, coingeckoUrl, useStyles } from './ui'
+import { useShade } from '@/features/shell/data-access/use-palette'
 
 const statusText: Record<AnalystCall['status'], string> = {
   pending: 'Waiting for market data',
@@ -34,6 +35,18 @@ const statusText: Record<AnalystCall['status'], string> = {
   closed: 'Window closed',
   unresolved: 'CoinGecko has no market for this coin',
   no_data: 'No candles after the call',
+}
+
+/** A short label, icon and tone for where a call stands. */
+function standing(call: AnalystCall) {
+  const score = call.score
+  if (call.status === 'pending') return { text: 'Waiting for data', icon: 'hourglass-outline', tone: 'muted' } as const
+  if (call.status === 'unresolved' || call.status === 'no_data' || !score)
+    return { text: 'No market data', icon: 'alert-circle-outline', tone: 'warn' } as const
+  const hit = score.target ? score.target.hit : score.peakMultiple >= 2
+  if (hit) return { text: score.target ? 'Target hit' : 'Hit 2x', icon: 'checkmark-circle', tone: 'good' } as const
+  if (score.complete) return { text: 'Missed', icon: 'close-circle', tone: 'bad' } as const
+  return { text: 'Window open', icon: 'time-outline', tone: 'info' } as const
 }
 
 function describeError(error: unknown) {
@@ -49,6 +62,8 @@ function name(analyst: Analyst) {
 }
 
 export function AnalystProfileScreen() {
+  const styles = useStyles()
+  const shade = useShade()
   const { id } = useLocalSearchParams<{ id: string }>()
   const router = useRouter()
   const [fontReady, fontError] = useFonts({ DMSans_400Regular, DMSans_700Bold })
@@ -110,7 +125,7 @@ export function AnalystProfileScreen() {
   if ((!fontReady && !fontError) || (!analyst && !error)) {
     return (
       <View style={[styles.safe, { justifyContent: 'center' }]}>
-        <ActivityIndicator color="#9ecaff" />
+        <ActivityIndicator color={shade('#9ecaff')} />
       </View>
     )
   }
@@ -118,12 +133,13 @@ export function AnalystProfileScreen() {
   const stats = analyst?.stats
   return (
     <SafeAreaView style={styles.safe}>
-      <StatusBar barStyle="light-content" />
       <KeyboardAvoidingView style={{ flex: 1 }} behavior="padding">
         <ScrollView
           contentContainerStyle={styles.content}
           keyboardShouldPersistTaps="handled"
-          refreshControl={<RefreshControl refreshing={false} onRefresh={() => void load()} tintColor="#9ecaff" />}
+          refreshControl={
+            <RefreshControl refreshing={false} onRefresh={() => void load()} tintColor={shade('#9ecaff')} />
+          }
         >
           <Header badge={analyst?.platform === 'x' ? 'X' : 'TELEGRAM'} />
           <Pressable accessibilityRole="button" onPress={() => router.back()} style={styles.linkHit}>
@@ -131,15 +147,22 @@ export function AnalystProfileScreen() {
           </Pressable>
           {analyst && stats ? (
             <>
-              <Text style={styles.title} numberOfLines={2}>
-                {name(analyst)}
-              </Text>
-              <Link href={analyst.url}>Open the source profile</Link>
+              <View style={[styles.row, { gap: 14 }]}>
+                <Avatar uri={analyst.avatarUrl} handle={analyst.handle} platform={analyst.platform} size={64} />
+                <View style={{ flex: 1 }}>
+                  <Text style={[styles.title, { fontSize: 26, lineHeight: 31 }]} numberOfLines={2}>
+                    {name(analyst)}
+                  </Text>
+                  <Link href={analyst.url}>Open the source profile</Link>
+                </View>
+              </View>
               <View style={styles.stats}>
-                <Stat label="CALLS" value={String(stats.calls)} />
-                <Stat label="HIT RATE" value={rate(stats.hitRate)} />
-                <Stat label="MEDIAN PEAK" value={multiple(stats.medianPeakMultiple)} />
+                <Stat icon="megaphone" accent="#a7cde9" label="CALLS" value={String(stats.calls)} />
+                <Stat icon="flag" label="HIT RATE" value={rate(stats.hitRate)} />
+                <Stat icon="rocket" accent="#c4b5fd" label="MEDIAN PEAK" value={multiple(stats.medianPeakMultiple)} />
                 <Stat
+                  icon="stats-chart"
+                  accent="#f5c76b"
                   label="AVG AT CLOSE"
                   value={percent(stats.avgReturnPct, true)}
                   tone={stats.avgReturnPct == null ? undefined : stats.avgReturnPct >= 0 ? 'good' : 'bad'}
@@ -178,7 +201,7 @@ export function AnalystProfileScreen() {
                     accessibilityLabel="Post text and link"
                     multiline
                     placeholder={`Text and link of a post by @${analyst.handle}`}
-                    placeholderTextColor="#748190"
+                    placeholderTextColor={shade('#748190')}
                     style={[styles.input, styles.multiline]}
                     value={paste}
                     onChangeText={setPaste}
@@ -200,6 +223,8 @@ export function AnalystProfileScreen() {
           {analyst?.calls?.map((call) => {
             const score = call.score
             const expanded = open === call.id
+            const state = standing(call)
+            const symbol = (call.symbol ?? call.ticker ?? call.mint?.slice(0, 4) ?? '?').toUpperCase()
             return (
               <Pressable
                 key={call.id}
@@ -209,10 +234,31 @@ export function AnalystProfileScreen() {
                 style={styles.card}
               >
                 <View style={styles.row}>
-                  <Text style={[styles.section, { flex: 1 }]} numberOfLines={1}>
-                    {call.pool ?? call.ticker ?? `${call.mint?.slice(0, 4)}…${call.mint?.slice(-4)}`}
-                  </Text>
+                  <CoinLogo uri={call.image} symbol={symbol} />
+                  <View style={{ flex: 1, gap: 2 }}>
+                    <Text style={styles.section} numberOfLines={1}>
+                      {symbol}
+                    </Text>
+                    <Text style={styles.caption} numberOfLines={1}>
+                      {call.pool ?? (call.mint ? `${call.mint.slice(0, 4)}…${call.mint.slice(-4)}` : 'Coin call')}
+                    </Text>
+                  </View>
                   <Text style={styles.caption}>{when(call.postedAt)}</Text>
+                </View>
+                <View style={[styles.row, { flexWrap: 'wrap', gap: 6 }]}>
+                  <Pill text={state.text} icon={state.icon} tone={state.tone} />
+                  {score?.target ? (
+                    <Pill
+                      text={score.target.direction === 'down' ? 'Calls it down' : 'Calls it up'}
+                      icon={score.target.direction === 'down' ? 'trending-down' : 'trending-up'}
+                      tone={score.target.direction === 'down' ? 'bad' : 'good'}
+                    />
+                  ) : null}
+                  <Pill
+                    text={call.mint ? 'Token address' : 'Ticker'}
+                    icon={call.mint ? 'link' : 'pricetag'}
+                    tone="muted"
+                  />
                 </View>
                 {score?.target ? (
                   <View style={styles.stats}>
@@ -256,6 +302,10 @@ export function AnalystProfileScreen() {
                 ) : (
                   <Text style={styles.caption}>{statusText[call.status]}</Text>
                 )}
+                <View style={[styles.row, { justifyContent: 'center' }]}>
+                  <Ionicons name={expanded ? 'chevron-up' : 'chevron-down'} size={16} color={shade('#6f7d8d')} />
+                  <Text style={styles.caption}>{expanded ? 'Hide details' : 'Chart and post'}</Text>
+                </View>
                 {expanded ? (
                   <View style={{ gap: 8 }}>
                     {score ? (

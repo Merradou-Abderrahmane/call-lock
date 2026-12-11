@@ -15,7 +15,7 @@ export type Challenge = {
   wallet: string
   terms: Terms
   expiresAt: number
-  market: { mint: string; pool: string; name: string; side: 'base' | 'quote' }
+  market: { mint: string; pool: string; name: string; side: 'base' | 'quote'; image?: string | null }
 }
 
 export type Published = Challenge & { signature: string; startsAt: number; endsAt: number }
