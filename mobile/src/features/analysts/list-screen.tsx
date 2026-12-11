@@ -5,7 +5,6 @@ import {
   Pressable,
   RefreshControl,
   ScrollView,
-  StatusBar,
   Text,
   TextInput,
   View,
@@ -15,17 +14,23 @@ import { useFocusEffect, useRouter } from 'expo-router'
 import { useIncomingShare } from 'expo-sharing'
 import { DMSans_400Regular, DMSans_700Bold, useFonts } from '@expo-google-fonts/dm-sans'
 import { addAnalyst, addPost, listAnalysts, multiple, rank, rate, readXShare, type Analyst, type Platform } from './api'
-import { Button, Header, Link, Stat, coingeckoUrl, styles } from './ui'
+import Ionicons from '@expo/vector-icons/Ionicons'
+import { Avatar, Button, CoinLogo, Header, Link, Stat, coingeckoUrl, useStyles } from './ui'
 import { network } from '../call-lock/network'
+import { useShade } from '@/features/shell/data-access/use-palette'
 
 // Filled with public channels whose posts carry Solana token addresses.
 const examples: { platform: Platform; handle: string }[] = []
+
+const medals = ['#f5c76b', '#c0cad6', '#d9925b']
 
 function describeError(error: unknown) {
   return error instanceof Error ? error.message : 'Something went wrong. Try again.'
 }
 
 export function AnalystListScreen() {
+  const styles = useStyles()
+  const shade = useShade()
   const router = useRouter()
   const [fontReady, fontError] = useFonts({ DMSans_400Regular, DMSans_700Bold })
   const { sharedPayloads, clearSharedPayloads } = useIncomingShare()
@@ -96,19 +101,20 @@ export function AnalystListScreen() {
   if (!fontReady && !fontError) {
     return (
       <View style={[styles.safe, { justifyContent: 'center' }]}>
-        <ActivityIndicator color="#9ecaff" />
+        <ActivityIndicator color={shade('#9ecaff')} />
       </View>
     )
   }
 
   return (
     <SafeAreaView style={styles.safe}>
-      <StatusBar barStyle="light-content" />
       <KeyboardAvoidingView style={{ flex: 1 }} behavior="padding">
         <ScrollView
           contentContainerStyle={styles.content}
           keyboardShouldPersistTaps="handled"
-          refreshControl={<RefreshControl refreshing={false} onRefresh={() => void load()} tintColor="#9ecaff" />}
+          refreshControl={
+            <RefreshControl refreshing={false} onRefresh={() => void load()} tintColor={shade('#9ecaff')} />
+          }
         >
           <Header badge={network.name.toUpperCase()} />
           <Text style={styles.title}>Who actually calls it right?</Text>
@@ -126,9 +132,16 @@ export function AnalystListScreen() {
                   onPress={() => setPlatform(value)}
                   style={[styles.chip, platform === value && styles.activeChip]}
                 >
-                  <Text style={[styles.chipText, platform === value && styles.activeText]}>
-                    {value === 'telegram' ? 'Telegram channel' : 'X account'}
-                  </Text>
+                  <View style={styles.row}>
+                    <Ionicons
+                      name={value === 'telegram' ? 'paper-plane' : 'logo-x'}
+                      size={15}
+                      color={platform === value ? shade('#b3d6ff') : shade('#bdc7d4')}
+                    />
+                    <Text style={[styles.chipText, platform === value && styles.activeText]}>
+                      {value === 'telegram' ? 'Telegram channel' : 'X account'}
+                    </Text>
+                  </View>
                 </Pressable>
               ))}
             </View>
@@ -137,7 +150,7 @@ export function AnalystListScreen() {
               autoCapitalize="none"
               autoCorrect={false}
               placeholder={platform === 'telegram' ? 't.me/channel or @channel' : '@handle'}
-              placeholderTextColor="#748190"
+              placeholderTextColor={shade('#748190')}
               style={styles.input}
               value={handle}
               onChangeText={setHandle}
@@ -154,8 +167,11 @@ export function AnalystListScreen() {
           {busy ? <Text style={styles.progress}>{busy}</Text> : null}
           {error ? <Text style={styles.error}>{error}</Text> : null}
 
-          <Text style={styles.section}>Leaderboard</Text>
-          {loading ? <ActivityIndicator color="#9ecaff" /> : null}
+          <View style={styles.row}>
+            <Ionicons name="trophy" size={18} color={shade('#f5c76b')} />
+            <Text style={styles.section}>Leaderboard</Text>
+          </View>
+          {loading ? <ActivityIndicator color={shade('#9ecaff')} /> : null}
           {!loading && analysts.length === 0 ? (
             <View style={styles.card}>
               <Text style={styles.body}>No analysts yet. Try a public channel to see how scoring works.</Text>
@@ -178,22 +194,55 @@ export function AnalystListScreen() {
               style={({ pressed }) => [styles.card, pressed && styles.quiet]}
             >
               <View style={styles.row}>
-                <Text style={styles.rank}>{index + 1}</Text>
-                <Text style={[styles.section, { flex: 1 }]} numberOfLines={1}>
-                  {analyst.platform === 'telegram' ? `t.me/${analyst.handle}` : `@${analyst.handle}`}
-                </Text>
-                <Text style={styles.caption}>{analyst.stats.calls} calls</Text>
+                {index < 3 ? (
+                  <Ionicons name="medal" size={20} color={medals[index]} style={{ width: 26 }} />
+                ) : (
+                  <Text style={styles.rank}>{index + 1}</Text>
+                )}
+                <Avatar uri={analyst.avatarUrl} handle={analyst.handle} platform={analyst.platform} />
+                <View style={{ flex: 1, gap: 2 }}>
+                  <Text style={styles.section} numberOfLines={1}>
+                    {analyst.platform === 'telegram' ? `t.me/${analyst.handle}` : `@${analyst.handle}`}
+                  </Text>
+                  <Text style={styles.caption}>
+                    {analyst.platform === 'telegram' ? 'Telegram' : 'X'} · {analyst.stats.calls} calls
+                  </Text>
+                </View>
+                <Ionicons name="chevron-forward" size={18} color={shade('#6f7d8d')} />
               </View>
+              {analyst.coins?.length ? (
+                <View style={styles.row}>
+                  {analyst.coins.map((coin) => (
+                    <CoinLogo key={coin.symbol} uri={coin.image} symbol={coin.symbol} size={22} />
+                  ))}
+                  <Text style={styles.caption} numberOfLines={1}>
+                    {analyst.coins.map((coin) => coin.symbol).join(' · ')}
+                  </Text>
+                </View>
+              ) : null}
               <View style={styles.stats}>
-                <Stat label="HIT RATE" value={rate(analyst.stats.hitRate)} />
-                <Stat label="MEDIAN PEAK" value={multiple(analyst.stats.medianPeakMultiple)} />
-                <Stat label="RIGHT AT CLOSE" value={rate(analyst.stats.winRate)} />
+                <Stat icon="flag" label="HIT RATE" value={rate(analyst.stats.hitRate)} />
+                <Stat
+                  icon="rocket"
+                  accent="#c4b5fd"
+                  label="MEDIAN PEAK"
+                  value={multiple(analyst.stats.medianPeakMultiple)}
+                />
+                <Stat
+                  icon="checkmark-done"
+                  accent="#f5c76b"
+                  label="RIGHT AT CLOSE"
+                  value={rate(analyst.stats.winRate)}
+                />
               </View>
             </Pressable>
           ))}
 
           <View style={styles.card}>
-            <Text style={styles.section}>Are you the analyst?</Text>
+            <View style={styles.row}>
+              <Ionicons name="lock-closed" size={18} color={shade('#9ecaff')} />
+              <Text style={styles.section}>Are you the analyst?</Text>
+            </View>
             <Text style={styles.body}>
               Lock your own call on Solana before the move: your wallet signs it, so nobody can edit the time later.
             </Text>

@@ -39,6 +39,11 @@ test("reads handles, X post times and Telegram posts", () => {
   assert.match(result.posts[0].text, /New gem & fresh\nCA: link/);
   assert.equal(parseCallText(result.posts[0].text).mint, mint);
   assert.equal(parseCallText(result.posts[1].text).mint, null, "a reply's quoted post is not its text");
+  assert.equal(result.avatar, null);
+  const withPhoto = parseTelegramPage('<meta property="og:image" content="https://cdn4.telesco.pe/file/a.jpg?x=1&amp;y=2">' +
+    page("GemCalls_", []), "GemCalls_");
+  assert.equal(withPhoto.avatar, "https://cdn4.telesco.pe/file/a.jpg?x=1&y=2");
+  assert.equal(parseTelegramPage('<meta property="og:image" content="javascript:alert(1)">', "GemCalls_").avatar, null);
 });
 
 test("reads levels from a call and ignores SOL and USDC addresses", () => {
@@ -133,7 +138,8 @@ test("adds a Telegram analyst, imports calls, scores them and takes X calls by l
     now: () => now,
     market: {
       resolveTicker: async (symbol: string): Promise<Coin | null> =>
-        symbol === "BTC" ? { kind: "coin", id: "bitcoin", symbol: "BTC", name: "Bitcoin" } : null,
+        symbol === "BTC" ? { kind: "coin", id: "bitcoin", symbol: "BTC", name: "Bitcoin",
+          image: "https://coin-images.coingecko.com/coins/images/1/large/bitcoin.png" } : null,
       coinCandles: async (_coin: Coin, end: number) => {
         const rows = [];
         const from = Date.parse("2024-12-07T00:00:00Z");
@@ -181,6 +187,8 @@ test("adds a Telegram analyst, imports calls, scores them and takes X calls by l
   const shared = await post(`/v1/analysts/${x.id}/calls`, { text: `aping ${mint} https://x.com/ansem/status/1866000000000000000` });
   assert.equal(shared.status, 201);
   const xProfile = await shared.json();
+  assert.equal(xProfile.avatarUrl, "https://unavatar.io/x/ansem");
+  assert.ok(Array.isArray(xProfile.coins));
   assert.equal(xProfile.calls[0].sourceUrl, "https://x.com/ansem/status/1866000000000000000");
   const list = await (await fetch(`${base}/v1/analysts`)).json();
   assert.equal(list.analysts.length, 2);
@@ -190,9 +198,14 @@ test("adds a Telegram analyst, imports calls, scores them and takes X calls by l
   assert.equal(ticker.status, 201);
   const tickerCall = (await ticker.json()).calls.find((call: { ticker: string | null }) => call.ticker === "BTC");
   assert.equal(tickerCall.pool, "Bitcoin (BTC)");
+  assert.equal(tickerCall.symbol, "BTC");
+  assert.equal(tickerCall.image, "https://coin-images.coingecko.com/coins/images/1/large/bitcoin.png");
   assert.equal(tickerCall.score.target.direction, "down");
   assert.equal(tickerCall.score.target.hit, true);
   assert.equal(tickerCall.score.windowHours, 720);
+  const coins = (await (await fetch(`${base}/v1/analysts`)).json()).analysts
+    .find((analyst: { id: string }) => analyst.id === x.id).coins;
+  assert.deepEqual(coins.find((coin: { symbol: string }) => coin.symbol === "BTC"), { symbol: "BTC", image: "https://coin-images.coingecko.com/coins/images/1/large/bitcoin.png" });
   assert.equal((await post(`/v1/analysts/${x.id}/calls`, { text: "$A $B $C recap",
     url: "https://x.com/ansem/status/1866000000000000002" })).status, 422);
 });

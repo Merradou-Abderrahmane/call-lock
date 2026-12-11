@@ -9,9 +9,9 @@ const USD_REFERENCE_IDS = new Set([
 ]);
 export const addressPattern = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
 
-export type Market = { mint: string; pool: string; name: string; side: "base" | "quote" };
+export type Market = { mint: string; pool: string; name: string; side: "base" | "quote"; image?: string | null };
 /** A coin CoinGecko lists by id, used for calls that name a ticker instead of a Solana mint. */
-export type Coin = { kind: "coin"; id: string; symbol: string; name: string };
+export type Coin = { kind: "coin"; id: string; symbol: string; name: string; image?: string | null };
 
 const API = "https://pro-api.coingecko.com/api/v3";
 
@@ -77,6 +77,11 @@ export function replayHourlyCloses(plan: SpotPlan, rows: unknown[], now: number)
   return { ...evaluation, series: observations, model: "hourly-close-v1", asOf: now };
 }
 
+/** Keeps a logo address only when it is a plain https image link. */
+export function imageUrl(value: unknown): string | null {
+  return typeof value === "string" && /^https:\/\/[^\s"'<>]+$/.test(value) && !value.includes("missing") ? value : null;
+}
+
 export function createMarketProvider(apiKey: string, request: typeof fetch = fetch) {
   async function get<T>(path: string, base = BASE): Promise<T> {
     if (!apiKey) throw new Error("CoinGecko access is not configured on the server.");
@@ -92,8 +97,10 @@ export function createMarketProvider(apiKey: string, request: typeof fetch = fet
       const response = await get<{ data: {
         attributes: { address: string; name: string; reserve_in_usd?: string };
         relationships?: { base_token?: { data?: { id: string } }; quote_token?: { data?: { id: string } } };
-      }[] }>(`/tokens/${mint}/pools`);
+      }[]; included?: { id: string; attributes?: { image_url?: string | null } }[] }>(
+        `/tokens/${mint}/pools?include=base_token%2Cquote_token`);
       const tokenId = `solana_${mint}`;
+      const image = imageUrl(response.included?.find(token => token.id === tokenId)?.attributes?.image_url);
       let best: { market: Market; priority: number; reserve: number } | null = null;
       for (const candidate of response.data) {
         const base = candidate.relationships?.base_token?.data?.id;
@@ -107,7 +114,7 @@ export function createMarketProvider(apiKey: string, request: typeof fetch = fet
         const usd = Number(reserve_in_usd);
         const reserve = Number.isFinite(usd) && usd > 0 ? usd : 0;
         if (!best || priority > best.priority || (priority === best.priority && reserve > best.reserve)) {
-          best = { market: { mint, pool, side, name }, priority, reserve };
+          best = { market: { mint, pool, side, name, image }, priority, reserve };
         }
       }
       return best?.market ?? null;
@@ -124,13 +131,15 @@ export function createMarketProvider(apiKey: string, request: typeof fetch = fet
     },
     /** Finds the coin with this exact symbol; when several share it, the one with the best market cap rank. */
     async resolveTicker(symbol: string): Promise<Coin | null> {
-      const response = await get<{ coins?: { id: string; symbol: string; name: string; market_cap_rank: number | null }[] }>(
+      const response = await get<{ coins?: { id: string; symbol: string; name: string; market_cap_rank: number | null;
+        large?: string; thumb?: string }[] }>(
         `/search?query=${encodeURIComponent(symbol)}`, API);
       const matches = (response.coins ?? []).filter(coin => coin.symbol?.toLowerCase() === symbol.toLowerCase());
       const ranked = matches.filter(coin => typeof coin.market_cap_rank === "number")
         .sort((a, b) => a.market_cap_rank! - b.market_cap_rank!);
       const coin = ranked[0] ?? null;
-      return coin ? { kind: "coin", id: coin.id, symbol: coin.symbol.toUpperCase(), name: coin.name } : null;
+      return coin ? { kind: "coin", id: coin.id, symbol: coin.symbol.toUpperCase(), name: coin.name,
+        image: imageUrl(coin.large ?? coin.thumb) } : null;
     },
     /** Hourly price rows for a coin over the 760 hours before `end`, enough for a 30-day window (CoinGecko returns hourly points for ranges up to 90 days). */
     async coinCandles(coin: Coin, end: number): Promise<unknown[]> {

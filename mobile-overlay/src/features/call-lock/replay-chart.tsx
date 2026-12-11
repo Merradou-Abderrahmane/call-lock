@@ -3,8 +3,11 @@ import { Pressable, StyleSheet, Text, View } from 'react-native'
 import Svg, { Circle, Line, Path, Rect } from 'react-native-svg'
 import { selectionAsync } from 'expo-haptics'
 import { money, type Replay, type Terms } from './api'
+import { themed, useShade, useThemed } from '@/features/shell/data-access/use-palette'
 
 export function ReplayChart({ replay, terms }: { replay: Replay; terms: Terms }) {
+  const styles = useThemed(pickStyles)
+  const shade = useShade()
   const [cursor, setCursor] = useState<number | null>(null)
   const [layoutWidth, setLayoutWidth] = useState(0)
   const points = replay.series
@@ -57,14 +60,21 @@ export function ReplayChart({ replay, terms }: { replay: Replay; terms: Terms })
                 x2={width}
                 y1={y(level)}
                 y2={y(level)}
-                stroke={level === terms.stop ? '#ff938e' : '#547287'}
+                stroke={level === terms.stop ? shade('#ff938e') : shade('#547287')}
                 strokeDasharray="4 6"
               />
             ))}
-            <Path d={path} fill="none" stroke="#9ecaff" strokeWidth="2.5" />
-            <Rect x={x(selected)} y={0} width={width - x(selected)} height={height} fill="#131920" opacity={0.76} />
-            <Line x1={x(selected)} x2={x(selected)} y1={0} y2={height} stroke="#9ecaff" opacity={0.55} />
-            <Circle cx={x(selected)} cy={y(point.price)} r={4.5} fill="#b9f3bc" />
+            <Path d={path} fill="none" stroke={shade('#9ecaff')} strokeWidth="2.5" />
+            <Rect
+              x={x(selected)}
+              y={0}
+              width={width - x(selected)}
+              height={height}
+              fill={shade('#131920')}
+              opacity={0.76}
+            />
+            <Line x1={x(selected)} x2={x(selected)} y1={0} y2={height} stroke={shade('#9ecaff')} opacity={0.55} />
+            <Circle cx={x(selected)} cy={y(point.price)} r={4.5} fill={shade('#b9f3bc')} />
           </Svg>
         </View>
       </View>
@@ -93,12 +103,14 @@ export function ReplayChart({ replay, terms }: { replay: Replay; terms: Terms })
   )
 }
 
-const styles = StyleSheet.create({
-  amount: { color: '#edf3fb', fontFamily: 'DMSans_700Bold', fontSize: 37, fontVariant: ['tabular-nums'] },
-  caption: { color: '#aebbc9', fontFamily: 'DMSans_400Regular', fontSize: 13 },
-  chart: { borderRadius: 20, overflow: 'hidden', backgroundColor: '#131920', marginVertical: 16 },
-  controls: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 6 },
-  control: { minHeight: 48, justifyContent: 'center', paddingHorizontal: 10 },
-  disabled: { opacity: 0.42 },
-  button: { color: '#9ecaff', fontFamily: 'DMSans_700Bold', fontSize: 14 },
-})
+const pickStyles = themed((c) =>
+  StyleSheet.create({
+    amount: { color: c('#edf3fb'), fontFamily: 'DMSans_700Bold', fontSize: 37, fontVariant: ['tabular-nums'] },
+    caption: { color: c('#aebbc9'), fontFamily: 'DMSans_400Regular', fontSize: 13 },
+    chart: { borderRadius: 20, overflow: 'hidden', backgroundColor: c('#131920'), marginVertical: 16 },
+    controls: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 6 },
+    control: { minHeight: 48, justifyContent: 'center', paddingHorizontal: 10 },
+    disabled: { opacity: 0.42 },
+    button: { color: c('#9ecaff'), fontFamily: 'DMSans_700Bold', fontSize: 14 },
+  }),
+)
