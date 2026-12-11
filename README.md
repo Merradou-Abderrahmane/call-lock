@@ -1,8 +1,12 @@
 # Call Lock
 
-Follow Solana call analysts on Telegram and X, log every call they post, and score it against the market. Each analyst gets a profile with a track record: how often their calls hit 2x, the median peak after the call, and how many were still up a week later. Analysts can also lock their own call with a wallet-signed devnet Memo and share it from Android.
+Follow Solana call analysts on Telegram and X, log every call they post, and score it against the market. Each analyst gets a profile with a track record: how often their calls reach their targets (or 2x when they name none), the median peak after the call, and how many were in profit when the call's window closed. Analysts can also lock their own call with a wallet-signed devnet Memo and share it from Android.
 
 The repo contains a Node/SQLite API, a deterministic scoring and replay engine, and an Expo Android app. The API tests use injected market, Telegram and RPC responses. No live market results or wallet confirmations come from those fixtures.
+
+## Install
+
+Download the Android APK from the [latest release](https://github.com/Merradou-Abderrahmane/call-lock/releases/latest/download/call-lock.apk) and install it on a Solana Mobile phone or any arm64 Android device. It uses the hosted API at https://calllock.merradou.com, so no setup is needed to try it.
 
 ## Analyst profiles
 

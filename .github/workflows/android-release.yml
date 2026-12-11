@@ -1,0 +1,70 @@
+name: Android release
+
+# Publishes the arm64 APK from the latest Android QA build on main as a GitHub release.
+# Push the release branch (the tag comes from .github/release-tag), push a tag such as v0.1.0,
+# or run it by hand with a tag.
+on:
+  push:
+    branches: [release]
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag, for example v0.1.0.
+        required: true
+        type: string
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  release:
+    name: Publish APK
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      INPUT_TAG: ${{ inputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Pick the release tag
+        run: |
+          set -euo pipefail
+          if [ -n "${INPUT_TAG:-}" ]; then tag="$INPUT_TAG"
+          elif [ "$GITHUB_REF_TYPE" = tag ]; then tag="$GITHUB_REF_NAME"
+          else tag=$(tr -d '[:space:]' < .github/release-tag); fi
+          echo "$tag" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$'
+          echo "TAG=$tag" >> "$GITHUB_ENV"
+      - name: Find the latest QA build on main with an arm64 APK
+        id: build
+        run: |
+          set -euo pipefail
+          for run in $(gh api "repos/$GH_REPO/actions/workflows/android-qa.yml/runs?branch=main&event=workflow_dispatch&per_page=10" \
+            --jq '.workflow_runs[].id'); do
+            if gh api "repos/$GH_REPO/actions/runs/$run/artifacts" --jq '.artifacts[].name' | grep -qx call-lock-android-qa-arm64-v8a; then
+              echo "run=$run" >> "$GITHUB_OUTPUT"
+              echo "sha=$(gh api "repos/$GH_REPO/actions/runs/$run" --jq .head_sha)" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          done
+          echo "No QA build on main has an arm64 APK. Run Android QA APK on main with the live API URL first." >&2
+          exit 1
+      - name: Download the APK
+        run: |
+          set -euo pipefail
+          gh run download "${{ steps.build.outputs.run }}" -n call-lock-android-qa-arm64-v8a -D qa
+          mv qa/call-lock-qa-arm64-v8a.apk qa/call-lock.apk
+          (cd qa && sha256sum call-lock.apk > SHA256SUMS)
+      - name: Publish the release
+        run: |
+          set -euo pipefail
+          notes="Android APK for Solana Mobile (arm64-v8a), built from ${{ steps.build.outputs.sha }} in run ${{ steps.build.outputs.run }}. It talks to the hosted API at calllock.merradou.com. Market data by CoinGecko API."
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" qa/call-lock.apk qa/SHA256SUMS --clobber
+          else
+            gh release create "$TAG" qa/call-lock.apk qa/SHA256SUMS --target "$GITHUB_SHA" --title "Call Lock $TAG" --notes "$notes"
+          fi
