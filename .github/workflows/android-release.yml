@@ -1,9 +1,11 @@
 name: Android release
 
 # Publishes the arm64 APK from the latest Android QA build on main as a GitHub release.
-# Push a tag such as v0.1.0, or run it by hand with that tag.
+# Push the release branch (the tag comes from .github/release-tag), push a tag such as v0.1.0,
+# or run it by hand with a tag.
 on:
   push:
+    branches: [release]
     tags: ["v*"]
   workflow_dispatch:
     inputs:
@@ -24,8 +26,19 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
-      TAG: ${{ inputs.tag || github.ref_name }}
+      INPUT_TAG: ${{ inputs.tag }}
     steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Pick the release tag
+        run: |
+          set -euo pipefail
+          if [ -n "${INPUT_TAG:-}" ]; then tag="$INPUT_TAG"
+          elif [ "$GITHUB_REF_TYPE" = tag ]; then tag="$GITHUB_REF_NAME"
+          else tag=$(tr -d '[:space:]' < .github/release-tag); fi
+          echo "$tag" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$'
+          echo "TAG=$tag" >> "$GITHUB_ENV"
       - name: Find the latest QA build on main with an arm64 APK
         id: build
         run: |
@@ -53,5 +66,5 @@ jobs:
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" qa/call-lock.apk qa/SHA256SUMS --clobber
           else
-            gh release create "$TAG" qa/call-lock.apk qa/SHA256SUMS --title "Call Lock $TAG" --notes "$notes"
+            gh release create "$TAG" qa/call-lock.apk qa/SHA256SUMS --target "$GITHUB_SHA" --title "Call Lock $TAG" --notes "$notes"
           fi
