@@ -1,27 +1,14 @@
-# Android first slice
+# Android app
 
 ## Scaffold and run
 
-`mobile/` is committed. It was generated with solana-mobile CLI 0.6.0 from the official `expo-kit-wallet` template (github.com/solana-mobile/templates at `44efac78`), and the overlay is applied. To work on it, install and run from `mobile/`:
+The app lives in `mobile/`. It started from the official Solana Mobile `expo-kit-wallet` template (solana-mobile CLI 0.6.0), and the Call Lock screens are in `mobile/src/features/`. To run it:
 
 ```bash
 cd mobile
 npm install
 npx expo run:android
 ```
-
-Edit the Call Lock screens in `mobile-overlay/`, not in `mobile/src`, then reapply with `node scripts/install-mobile-overlay.mjs mobile`. The installer is idempotent. It copies the overlay, redirects the template home route to Call Lock, adds a Call Lock tab first and hides the redirecting Wallet tab, sets the MWA identity to `Call Lock` (`calllock://call-lock`), sets the app name, slug and `calllock` scheme, adds the Android `text/*` share filter, and formats the files it rewrites with the scaffold's Prettier. It stops with a message if the scaffold no longer matches what it patches. Devnet is the template's default cluster.
-
-To regenerate the scaffold from scratch:
-
-```bash
-npx solana-mobile@latest create mobile --template expo-kit-wallet --skip-git
-node scripts/install-mobile-overlay.mjs mobile
-cd mobile
-npx expo install expo-sharing expo-secure-store expo-haptics expo-font react-native-svg @expo-google-fonts/dm-sans
-```
-
-If the CLI cannot download the template, clone github.com/solana-mobile/templates with git and pass `<clone>/mobile/expo-kit-wallet` as `--template`. Restore the template's `.gitignore`, which the CLI does not copy. If `expo install` cannot reach the Expo API, run it with `EXPO_OFFLINE=1` to resolve versions from the installed SDK. If the generated layout has several index routes, the overlay command lists the candidates. Supply the correct path relative to `mobile` as its final argument.
 
 Checks from `mobile/`: `npx tsc --noEmit`, `npm run lint:check`, `npm run format:check`, `npm run android:build` (Expo prebuild) and `npx expo export --platform android` for the production Hermes bundle. Prebuild writes `mobile/android/`, which stays untracked.
 
