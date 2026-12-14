@@ -59,11 +59,24 @@ export const getCall = (id: string) => request<Published>(`/v1/calls/${id}`)
 export const getReplay = (id: string) => request<Replay>(`/v1/calls/${id}/replay`)
 
 export function money(price: number) {
-  if (price > 0 && price < 0.0000000001) return `$${price.toExponential(3)}`
-  return `$${price.toLocaleString('en-US', {
-    minimumFractionDigits: price >= 1 ? 2 : 0,
-    maximumFractionDigits: 12,
-  })}`
+  if (!Number.isFinite(price)) return '$0'
+  const size = Math.abs(price)
+  if (size > 0 && size < 0.0000000001) return `$${price.toExponential(2)}`
+  // Big prices drop cents, dollar prices keep two decimals, and small prices keep four significant digits.
+  const options: Intl.NumberFormatOptions =
+    size >= 1000
+      ? { maximumFractionDigits: 0 }
+      : size >= 1
+        ? { minimumFractionDigits: 2, maximumFractionDigits: 2 }
+        : { maximumSignificantDigits: 4 }
+  return `$${price.toLocaleString('en-US', options)}`
+}
+
+/** Turns a picture path the API returns (like /v1/analysts/:id/avatar) into a full address. */
+export function assetUrl(uri?: string | null) {
+  if (!uri) return null
+  if (uri.startsWith('/')) return apiUrl ? apiUrl + uri : null
+  return uri
 }
 
 export function readSharedText(text: string) {

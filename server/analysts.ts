@@ -86,6 +86,18 @@ function decode(text: string) {
     .replace(/&(amp|lt|gt|quot|#39|nbsp);/g, (_, name) => entities[name]);
 }
 
+export type Picture = { bytes: Uint8Array; type: string };
+const MAX_PICTURE = 512 * 1024;
+/** Only Telegram's own picture hosts are fetched, so a page cannot point the server anywhere else. */
+export function telegramImageHost(url: string) {
+  try {
+    const { protocol, hostname } = new URL(url);
+    return protocol === "https:" && /(^|\.)(telesco\.pe|telegram\.org|t\.me)$/.test(hostname);
+  } catch {
+    return false;
+  }
+}
+
 /** Reads posts from Telegram's public channel preview (t.me/s/<channel>). */
 export function parseTelegramPage(html: string, channel: string):
   { posts: Post[]; before: number | null; avatar: string | null } {
@@ -344,6 +356,7 @@ type AnalystRow = {
 
 export function createAnalystStore(db: DatabaseSync, market: MarketSource, options: {
   fetchPage?: (url: string) => Promise<string>;
+  fetchImage?: (url: string) => Promise<Picture>;
   now?: () => number;
 } = {}) {
   db.exec(`
@@ -387,6 +400,18 @@ export function createAnalystStore(db: DatabaseSync, market: MarketSource, optio
     if (!response.ok) throw new Error(`Telegram answered ${response.status}.`);
     return response.text();
   });
+
+  // Telegram's picture links expire, so the API serves the channel picture itself and finds a fresh link when needed.
+  const fetchImage = options.fetchImage ?? (async (url: string): Promise<Picture> => {
+    if (!telegramImageHost(url)) throw new Error("Not a Telegram picture.");
+    const response = await fetch(url, { signal: AbortSignal.timeout(10_000) });
+    const type = response.headers.get("content-type") ?? "";
+    if (!response.ok || !type.startsWith("image/")) throw new Error(`Telegram answered ${response.status}.`);
+    const bytes = new Uint8Array(await response.arrayBuffer());
+    if (bytes.length > MAX_PICTURE) throw new Error("Picture is too large.");
+    return { bytes, type };
+  });
+  const pictures = new Map<string, Picture & { at: number }>();
 
   const sql = {
     insertAnalyst: db.prepare("INSERT INTO analysts (id, platform, handle, added_at) VALUES (?, ?, ?, ?)"),
@@ -525,7 +550,7 @@ export function createAnalystStore(db: DatabaseSync, market: MarketSource, optio
       addedAt: analyst.added_at,
       importedAt: analyst.imported_at,
       avatarUrl: analyst.platform === "x" ? `https://unavatar.io/x/${encodeURIComponent(analyst.handle)}`
-        : analyst.avatar_url ?? null,
+        : analyst.avatar_url ? `/v1/analysts/${analyst.id}/avatar` : null,
       coins: recentCoins(rows),
       stats: {
         calls: rows.length,
@@ -588,6 +613,31 @@ export function createAnalystStore(db: DatabaseSync, market: MarketSource, optio
       if (!analyst) return { status: 404, data: { error: "Analyst not found." } };
       await scorePending(id);
       return { status: 200, data: view(analyst, true) };
+    },
+    /** The Telegram channel picture, kept for six hours. */
+    async avatar(id: string): Promise<{ status: number; picture?: Picture; data?: unknown }> {
+      const analyst = sql.getAnalyst.get(id) as AnalystRow | undefined;
+      if (!analyst || analyst.platform !== "telegram") return { status: 404, data: { error: "Picture not found." } };
+      const cached = pictures.get(id);
+      if (cached && now() - cached.at < 6 * 3_600_000) return { status: 200, picture: cached };
+      let picture: Picture | null = null;
+      if (analyst.avatar_url) picture = await fetchImage(analyst.avatar_url).catch(() => null);
+      if (!picture) {
+        try {
+          const fresh = parseTelegramPage(await fetchPage(profileUrl("telegram", analyst.handle)), analyst.handle).avatar;
+          if (fresh) {
+            sql.avatar.run(fresh, id);
+            picture = await fetchImage(fresh);
+          }
+        } catch {
+          picture = null;
+        }
+      }
+      if (picture) {
+        pictures.set(id, { ...picture, at: now() });
+        return { status: 200, picture };
+      }
+      return cached ? { status: 200, picture: cached } : { status: 404, data: { error: "Picture not found." } };
     },
     async refresh(id: string) {
       const analyst = sql.getAnalyst.get(id) as AnalystRow | undefined;

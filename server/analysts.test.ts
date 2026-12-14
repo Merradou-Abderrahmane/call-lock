@@ -3,7 +3,7 @@ import type { AddressInfo } from "node:net";
 import { once } from "node:events";
 import { test } from "node:test";
 import { createCallServer } from "./index.ts";
-import { parseCallText, parseHandle, parseTelegramPage, scoreCall, summarize, xStatus } from "./analysts.ts";
+import { parseCallText, parseHandle, parseTelegramPage, scoreCall, summarize, telegramImageHost, xStatus } from "./analysts.ts";
 import { coinChartToRows, type Coin, type Market } from "./market.ts";
 
 const hour = 3_600_000;
@@ -44,6 +44,9 @@ test("reads handles, X post times and Telegram posts", () => {
     page("GemCalls_", []), "GemCalls_");
   assert.equal(withPhoto.avatar, "https://cdn4.telesco.pe/file/a.jpg?x=1&y=2");
   assert.equal(parseTelegramPage('<meta property="og:image" content="javascript:alert(1)">', "GemCalls_").avatar, null);
+  assert.equal(telegramImageHost("https://cdn4.telesco.pe/file/a.jpg"), true);
+  assert.equal(telegramImageHost("https://evil.example/telesco.pe.jpg"), false);
+  assert.equal(telegramImageHost("http://cdn4.telesco.pe/a.jpg"), false);
 });
 
 test("reads levels from a call and ignores SOL and USDC addresses", () => {
@@ -134,6 +137,7 @@ test("adds a Telegram analyst, imports calls, scores them and takes X calls by l
   const postedAt = now - 200 * hour;
   const market: Market = { mint, pool: "11111111111111111111111111111111", name: "GEM / SOL", side: "base" };
   let candleRequests = 0;
+  let pageLoads = 0;
   const server = createCallServer({
     now: () => now,
     market: {
@@ -159,7 +163,12 @@ test("adds a Telegram analyst, imports calls, scores them and takes X calls by l
     },
     fetchPage: async (url) => {
       assert.match(url, /^https:\/\/t\.me\/s\/GemCalls_/);
-      return page("GemCalls_", [{ id: 7, at: new Date(postedAt).toISOString(), html: `CA ${mint}` }]);
+      return `<meta property="og:image" content="https://cdn4.telesco.pe/file/${pageLoads++ ? "fresh" : "old"}.jpg">` +
+        page("GemCalls_", [{ id: 7, at: new Date(postedAt).toISOString(), html: `CA ${mint}` }]);
+    },
+    fetchImage: async (url) => {
+      if (!url.endsWith("fresh.jpg")) throw new Error("expired");
+      return { bytes: new Uint8Array([1, 2, 3]), type: "image/jpeg" };
     },
   });
   t.after(() => new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve())));
@@ -179,6 +188,11 @@ test("adds a Telegram analyst, imports calls, scores them and takes X calls by l
   assert.equal(profile.stats.hit2xRate, 1);
   assert.equal(profile.attribution, "Data by CoinGecko API");
   assert.equal((await fetch(`${base}/v1/analysts/${profile.id}`)).status, 200);
+  assert.equal(profile.avatarUrl, `/v1/analysts/${profile.id}/avatar`);
+  const picture = await fetch(base + profile.avatarUrl);
+  assert.equal(picture.status, 200, "an expired picture link is found again");
+  assert.equal(picture.headers.get("content-type"), "image/jpeg");
+  assert.deepEqual([...new Uint8Array(await picture.arrayBuffer())], [1, 2, 3]);
   assert.equal(candleRequests, 1, "a finished window is cached");
 
   const x = await (await post("/v1/analysts", { platform: "x", handle: "ansem" })).json();
