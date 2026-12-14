@@ -15,6 +15,28 @@ source "$(dirname "$0")/android-qa-lib.sh"
 try_tap() { (tap_text "$1") || echo "skip: $1"; }
 try_wait() { (wait_for "$1") || echo "missing: $1"; }
 calm() { dump || true; dismiss_anr || true; }
+# Taps the first node whose text or description contains this text (leaderboard rows are cut off with an ellipsis).
+tap_part() {
+  local point
+  for _ in 1 2 3 4 5; do
+    dump || true
+    point=$(python3 - "$out/latest.xml" "$1" <<'PY2'
+import re, sys
+from xml.etree import ElementTree
+for node in ElementTree.parse(sys.argv[1]).getroot().iter("node"):
+    hay = ((node.get("text") or "") + " " + (node.get("content-desc") or "")).casefold()
+    if sys.argv[2].casefold() in hay:
+        x1, y1, x2, y2 = map(int, re.findall(r"\d+", node.get("bounds")))
+        print((x1 + x2) // 2, (y1 + y2) // 2)
+        break
+PY2
+)
+    # shellcheck disable=SC2086
+    if [ -n "$point" ]; then adb shell input tap $point; return 0; fi
+    sleep 2
+  done
+  echo "skip: $1"
+}
 top() { for _ in 1 2 3 4; do adb shell input swipe 540 600 540 1900 300; done; sleep 1; }
 # A slow, short swipe so the recording reads as a person scrolling.
 glide() { adb shell input swipe 540 1700 540 1000 1400; sleep 1.5; }
@@ -42,6 +64,9 @@ adb reverse tcp:8787 tcp:8787
 adb install -r "$apk"
 adb shell wm dismiss-keyguard || true
 adb shell settings put system show_touches 1 || true
+# Slow hosted emulators make the launcher stop responding behind the app; hide those dialogs and park the launcher.
+adb shell settings put secure anr_show_background 0 || true
+adb shell pm disable-user --user 0 com.google.android.apps.nexuslauncher >/dev/null 2>&1 || true
 # Clean status bar: fixed clock, full battery and signal, no notification icons.
 adb shell settings put global sysui_demo_allowed 1 || true
 demo() { adb shell am broadcast -a com.android.systemui.demo -e command "$@" >/dev/null 2>&1 || true; }
@@ -82,7 +107,7 @@ rec_stop
 
 # 3. A Telegram source: profile, rank, calls and one call with its chart.
 rec_start 03-telegram-profile
-try_tap 't.me/BeforeMoveChart'
+tap_part 'BeforeMove'
 try_wait 'Open the source profile'
 sleep 6
 glide; glide; glide
@@ -95,7 +120,7 @@ rec_stop
 # 4. An X source.
 try_tap '‹ Leaderboard'; sleep 3; top
 rec_start 04-x-profile
-try_tap '@abojasimc'
+tap_part 'abojasimc'
 try_wait 'Open the source profile'
 sleep 6
 glide; glide; glide
@@ -128,7 +153,7 @@ try_tap 'Analysts'
 sleep 4
 glide
 sleep 2
-try_tap 't.me/BeforeMoveChart'
+tap_part 'BeforeMove'
 try_wait 'Open the source profile'
 sleep 5
 glide
