@@ -1,0 +1,71 @@
+name: Android demo video
+
+on:
+  push:
+    branches: [qa/demo-video]
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  emulator:
+    name: Record the demo tour on an Android 15 emulator
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - id: apk
+        uses: ./.github/actions/find-qa-apk
+        with:
+          run-id: "49399637940"
+          token: ${{ github.token }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: call-lock-android-qa-x86_64
+          path: qa
+          github-token: ${{ github.token }}
+          run-id: ${{ steps.apk.outputs.run-id }}
+      - name: Enable KVM on the ephemeral runner
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Forward the emulator's loopback API to the live server
+        run: |
+          nohup node scripts/live-api-proxy.mjs > proxy.log 2>&1 &
+          sleep 2
+          curl -fsS http://127.0.0.1:8787/v1/analysts | head -c 300
+      - name: Record each scene
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis
+          profile: pixel_6
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          disable-animations: true
+          script: bash scripts/android-demo-record.sh qa/call-lock-qa-x86_64.apk shots
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: call-lock-demo-clips
+          path: shots
+          retention-days: 7
+      - name: Save the clips on the demo-video branch
+        if: always()
+        run: |
+          set -e
+          mkdir -p /tmp/out && cp -r shots/. /tmp/out/ 2>/dev/null || true
+          git config user.name "Abderrahmane Merradou"
+          git config user.email "92019711+Merradou-Abderrahmane@users.noreply.github.com"
+          git checkout --orphan demo-video
+          git rm -rfq .
+          cp -r /tmp/out/. .
+          rm -rf qa shots proxy.log
+          git add -A
+          git commit -qm "Demo clips from QA run ${{ steps.apk.outputs.run-id }}"
+          git push -f origin demo-video
