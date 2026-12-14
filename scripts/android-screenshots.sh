@@ -54,6 +54,10 @@ tour() {
   try_tap 'Settings'
   sleep 3
   shot "$mode-11-settings"
+  try_tap 'How it works'
+  sleep 3
+  shot "$mode-12-how-it-works"
+  try_tap 'Skip'
 }
 
 adb logcat -c || true
@@ -61,7 +65,19 @@ adb reverse tcp:8787 tcp:8787
 adb install -r "$apk"
 adb shell wm dismiss-keyguard || true
 
+intro() {
+  adb shell am force-stop "$pkg"
+  adb shell monkey -p "$pkg" -c android.intent.category.LAUNCHER 1 >/dev/null
+  try_wait 'Skip'
+  sleep 3
+  shot "dark-00-intro-1"
+  try_tap 'Next'; sleep 2; shot "dark-00-intro-2"
+  try_tap 'Next'; sleep 2; shot "dark-00-intro-3"
+  try_tap 'Get started'; sleep 2
+}
+
 adb shell cmd uimode night yes
+intro
 tour dark
 adb shell cmd uimode night no
 tour light
