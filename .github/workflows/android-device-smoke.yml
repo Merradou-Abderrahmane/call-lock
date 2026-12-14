@@ -2,7 +2,7 @@ name: Android device smoke
 
 on:
   push:
-    branches: [claude/wizardly-goldberg-7wxufk]
+    branches: [qa/android-device]
     paths:
       - .github/workflows/android-device-smoke.yml
       - .github/actions/find-qa-apk/action.yml

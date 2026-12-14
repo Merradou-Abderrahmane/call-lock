@@ -2,7 +2,7 @@ name: Android wallet E2E
 
 on:
   push:
-    branches: [claude/wizardly-goldberg-7wxufk, qa/devnet-memo-e2e]
+    branches: [qa/devnet-memo-e2e]
     paths:
       - .github/workflows/android-wallet-e2e.yml
       - scripts/android-wallet-e2e.sh
