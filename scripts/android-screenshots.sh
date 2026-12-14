@@ -18,6 +18,11 @@ try_wait() { (wait_for "$1") || echo "missing: $1"; }
 to_leaderboard() { try_tap '‹ Leaderboard'; sleep 3; }
 top() { for _ in 1 2 3 4; do adb shell input swipe 540 600 540 1900 300; done; sleep 1; }
 
+calm() {
+  dump || true
+  dismiss_anr || true
+}
+
 launch() {
   adb shell am force-stop "$pkg"
   adb shell monkey -p "$pkg" -c android.intent.category.LAUNCHER 1 >/dev/null
@@ -28,35 +33,35 @@ launch() {
 tour() {
   local mode="$1"
   launch
-  shot "$mode-01-leaderboard"
-  scroll_down; sleep 2; shot "$mode-02-leaderboard-rows"
+  calm; shot "$mode-01-leaderboard"
+  scroll_down; sleep 2; calm; shot "$mode-02-leaderboard-rows"
   top
   try_tap 't.me/BeforeMoveChart'
   try_wait 'Open the source profile'
   sleep 8
-  shot "$mode-03-profile"
-  scroll_down; scroll_down; sleep 3; shot "$mode-04-profile-calls"
+  calm; shot "$mode-03-profile"
+  scroll_down; scroll_down; sleep 3; calm; shot "$mode-04-profile-calls"
   try_tap 'Chart and post'
   sleep 3
-  shot "$mode-05-call-open"
-  scroll_down; sleep 2; shot "$mode-06-call-chart"
+  calm; shot "$mode-05-call-open"
+  scroll_down; sleep 2; calm; shot "$mode-06-call-chart"
   to_leaderboard
   top
   try_tap '@abojasimc'
   try_wait 'Open the source profile'
   sleep 8
-  shot "$mode-07-x-profile"
-  scroll_down; scroll_down; sleep 3; shot "$mode-08-x-calls"
+  calm; shot "$mode-07-x-profile"
+  scroll_down; scroll_down; sleep 3; calm; shot "$mode-08-x-calls"
   try_tap 'Lock a call'
   sleep 4
-  shot "$mode-09-lock-a-call"
-  scroll_down; sleep 2; shot "$mode-10-lock-form"
+  calm; shot "$mode-09-lock-a-call"
+  scroll_down; sleep 2; calm; shot "$mode-10-lock-form"
   try_tap 'Settings'
   sleep 3
-  shot "$mode-11-settings"
+  calm; shot "$mode-11-settings"
   try_tap 'How it works'
   sleep 3
-  shot "$mode-12-how-it-works"
+  calm; shot "$mode-12-how-it-works"
   try_tap 'Skip'
 }
 
@@ -70,9 +75,9 @@ intro() {
   adb shell monkey -p "$pkg" -c android.intent.category.LAUNCHER 1 >/dev/null
   try_wait 'Skip'
   sleep 3
-  shot "dark-00-intro-1"
-  try_tap 'Next'; sleep 2; shot "dark-00-intro-2"
-  try_tap 'Next'; sleep 2; shot "dark-00-intro-3"
+  calm; shot "dark-00-intro-1"
+  try_tap 'Next'; sleep 2; calm; shot "dark-00-intro-2"
+  try_tap 'Next'; sleep 2; calm; shot "dark-00-intro-3"
   try_tap 'Get started'; sleep 2
 }
 
