@@ -17,8 +17,10 @@ import { money } from '../call-lock/api'
 import {
   addPost,
   getAnalyst,
+  listAnalysts,
   multiple,
   percent,
+  rank,
   rate,
   readXShare,
   refreshAnalyst,
@@ -68,6 +70,7 @@ export function AnalystProfileScreen() {
   const router = useRouter()
   const [fontReady, fontError] = useFonts({ DMSans_400Regular, DMSans_700Bold })
   const [analyst, setAnalyst] = useState<Analyst | null>(null)
+  const [place, setPlace] = useState<{ at: number; of: number } | null>(null)
   const [busy, setBusy] = useState('')
   const [error, setError] = useState('')
   const [paste, setPaste] = useState('')
@@ -78,6 +81,10 @@ export function AnalystProfileScreen() {
     try {
       setAnalyst(await getAnalyst(id))
       setError('')
+      // The leaderboard position uses the same order as the leaderboard.
+      const board = rank((await listAnalysts()).analysts)
+      const at = board.findIndex((item) => item.id === id)
+      setPlace(at >= 0 ? { at: at + 1, of: board.length } : null)
     } catch (failure) {
       setError(describeError(failure))
     }
@@ -153,6 +160,15 @@ export function AnalystProfileScreen() {
                   <Text style={[styles.title, { fontSize: 26, lineHeight: 31 }]} numberOfLines={2}>
                     {name(analyst)}
                   </Text>
+                  {place ? (
+                    <View style={{ flexDirection: 'row', marginVertical: 4 }}>
+                      <Pill
+                        icon="trophy"
+                        tone={place.at <= 3 ? 'warn' : 'muted'}
+                        text={`Rank #${place.at} of ${place.of}`}
+                      />
+                    </View>
+                  ) : null}
                   <Link href={analyst.url}>Open the source profile</Link>
                 </View>
               </View>

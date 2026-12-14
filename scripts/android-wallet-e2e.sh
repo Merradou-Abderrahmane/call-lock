@@ -44,6 +44,8 @@ note "Generated a throwaway seed in the fakewallet test wallet."
 
 # Share the fixture into Call Lock and connect.
 adb shell monkey -p "$pkg" -c android.intent.category.LAUNCHER 1 >/dev/null
+skip_intro
+tap_text 'Lock a call'
 wait_for 'Lock a spot call.'
 adb shell "am start -W -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT 'QA fixture: So11111111111111111111111111111111111111112 Entry: 110-115 TP1: 124 SL: 99' -p $pkg" >/dev/null
 wait_for 'SHARED MESSAGE'

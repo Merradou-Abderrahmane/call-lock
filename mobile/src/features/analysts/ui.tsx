@@ -306,7 +306,8 @@ const pickStyles = themed((c) =>
     statLabel: { color: c('#8e9bab'), fontSize: 11, fontFamily: 'DMSans_700Bold', letterSpacing: 0.3 },
     goodText: { color: c('#8fe39a') },
     badText: { color: c('#ff9d92') },
-    rank: { color: c('#6f7d8d'), fontSize: 15, fontFamily: 'DMSans_700Bold', width: 26 },
+    rank: { color: c('#8e9bab'), fontSize: 17, fontFamily: 'DMSans_700Bold', textAlign: 'center' },
+    rankBox: { width: 34, alignItems: 'center', gap: 1 },
     button: {
       minHeight: 52,
       backgroundColor: c('#9ecaff'),
