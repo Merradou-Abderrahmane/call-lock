@@ -11,6 +11,7 @@ import {
 } from 'react-native'
 import Ionicons from '@expo/vector-icons/Ionicons'
 import { SafeAreaView } from 'react-native-safe-area-context'
+import { DMSans_400Regular, DMSans_700Bold, useFonts } from '@expo-google-fonts/dm-sans'
 import { createMMKV } from 'react-native-mmkv'
 import { Button } from '@/features/analysts/ui'
 import { themed, useShade, useThemed } from '@/features/shell/data-access/use-palette'
@@ -64,6 +65,8 @@ export function Intro() {
     },
     () => open,
   )
+  // Wait for DM Sans, or the first launch lays text out in the fallback font and clips it.
+  const [fontsLoaded, fontError] = useFonts({ DMSans_400Regular, DMSans_700Bold })
   const styles = useThemed(pickStyles)
   const shade = useShade()
   const { width } = useWindowDimensions()
@@ -82,7 +85,12 @@ export function Intro() {
   }
 
   return (
-    <Modal visible={visible} animationType="fade" onRequestClose={finish} statusBarTranslucent>
+    <Modal
+      visible={visible && (fontsLoaded || !!fontError)}
+      animationType="fade"
+      onRequestClose={finish}
+      statusBarTranslucent
+    >
       <SafeAreaView style={styles.safe}>
         <View style={styles.top}>
           <View style={styles.brand}>
