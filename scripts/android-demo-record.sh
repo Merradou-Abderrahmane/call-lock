@@ -110,7 +110,7 @@ glide; glide
 sleep 3
 rec_stop
 
-# 6. Settings and How it works.
+# 6. Settings, How it works, and switching to the light theme.
 rec_start 06-settings
 try_tap 'Settings'
 sleep 4
@@ -118,20 +118,21 @@ try_tap 'How it works'
 sleep 4
 try_tap 'Next'; sleep 3
 try_tap 'Next'; sleep 3
-try_tap 'Skip'; sleep 2
+try_tap 'Get started'; sleep 3
+try_tap 'Light'; sleep 4
 rec_stop
 
 # 7. Light theme.
-adb shell cmd uimode night no
-sleep 3
 rec_start 07-light
-try_tap 'Leaderboard'
+try_tap 'Analysts'
 sleep 4
 glide
 sleep 2
 try_tap 't.me/BeforeMoveChart'
 try_wait 'Open the source profile'
 sleep 5
+glide
+sleep 2
 rec_stop
 
 demo exit
