@@ -36,9 +36,13 @@ jobs:
           node-version: 22
       - name: Forward the emulator's loopback API to the live server
         run: |
-          nohup node scripts/live-api-proxy.mjs > proxy.log 2>&1 &
+          nohup node --dns-result-order=ipv4first scripts/live-api-proxy.mjs > proxy.log 2>&1 &
           sleep 2
-          curl -fsS http://127.0.0.1:8787/v1/analysts | head -c 300
+          for i in 1 2 3 4 5 6; do
+            if curl -fsS -m 30 http://127.0.0.1:8787/v1/analysts -o analysts.json; then head -c 300 analysts.json; exit 0; fi
+            echo "Live API not reachable yet (try $i)"; sleep 15
+          done
+          exit 1
       - name: Record each scene
         uses: reactivecircus/android-emulator-runner@v2
         with:
