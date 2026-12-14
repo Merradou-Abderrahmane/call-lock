@@ -48,6 +48,7 @@ note "Generated a throwaway seed in the fakewallet test wallet."
 
 adb shell monkey -p "$pkg" -c android.intent.category.LAUNCHER 1 >/dev/null
 skip_intro
+tap_text 'Lock a call'
 wait_for 'Lock a spot call.'
 wait_for 'LOCAL QA'
 shot 01-local-build

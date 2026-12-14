@@ -19,6 +19,7 @@ adb shell wm dismiss-keyguard || true
 
 adb shell monkey -p "$pkg" -c android.intent.category.LAUNCHER 1 >/dev/null
 skip_intro
+tap_text 'Lock a call'
 wait_for 'Lock a spot call.'
 shot 01-launch
 note "Installed the APK and opened it without Metro: the Call Lock form rendered."
