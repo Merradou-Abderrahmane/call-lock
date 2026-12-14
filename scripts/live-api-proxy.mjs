@@ -13,6 +13,7 @@ createServer(async (req, res) => {
     res.writeHead(upstream.status, { "content-type": upstream.headers.get("content-type") ?? "application/json" });
     res.end(Buffer.from(await upstream.arrayBuffer()));
   } catch (error) {
+    console.error(new Date().toISOString(), req.url, error, error?.cause);
     res.writeHead(502).end(String(error));
   }
 }).listen(8787, "127.0.0.1", () => console.log("proxy on 8787 ->", target));
