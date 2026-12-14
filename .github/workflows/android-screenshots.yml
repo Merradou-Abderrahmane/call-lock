@@ -31,6 +31,14 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Forward the emulator's loopback API to the live server
+        run: |
+          nohup node scripts/live-api-proxy.mjs > proxy.log 2>&1 &
+          sleep 2
+          curl -fsS http://127.0.0.1:8787/v1/analysts | head -c 300
       - name: Open each screen and take screenshots
         uses: reactivecircus/android-emulator-runner@v2
         with:
@@ -51,6 +59,7 @@ jobs:
           git checkout --orphan screenshots
           git rm -rfq .
           cp -r /tmp/out/. .
+          rm -rf qa shots proxy.log
           git add -A
           git commit -qm "App screenshots from QA run ${{ steps.apk.outputs.run-id }}"
           git push -f origin screenshots

@@ -15,7 +15,7 @@ source "$(dirname "$0")/android-qa-lib.sh"
 # Soft versions: a missing control skips that screen instead of ending the run.
 try_tap() { (tap_text "$1") || echo "skip: $1"; }
 try_wait() { (wait_for "$1") || echo "missing: $1"; }
-back() { adb shell input keyevent 4; sleep 2; }
+to_leaderboard() { try_tap '‹ Leaderboard'; sleep 3; }
 top() { for _ in 1 2 3 4; do adb shell input swipe 540 600 540 1900 300; done; sleep 1; }
 
 launch() {
@@ -40,13 +40,13 @@ tour() {
   sleep 3
   shot "$mode-05-call-open"
   scroll_down; sleep 2; shot "$mode-06-call-chart"
-  back
+  to_leaderboard
+  top
   try_tap '@abojasimc'
   try_wait 'Open the source profile'
   sleep 8
   shot "$mode-07-x-profile"
   scroll_down; scroll_down; sleep 3; shot "$mode-08-x-calls"
-  back
   try_tap 'Lock a call'
   sleep 4
   shot "$mode-09-lock-a-call"
@@ -57,6 +57,7 @@ tour() {
 }
 
 adb logcat -c || true
+adb reverse tcp:8787 tcp:8787
 adb install -r "$apk"
 adb shell wm dismiss-keyguard || true
 
