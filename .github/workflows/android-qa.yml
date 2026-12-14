@@ -2,7 +2,7 @@ name: Android QA APK
 
 on:
   push:
-    branches: [build/android-apk, claude/wizardly-goldberg-7wxufk]
+    branches: [build/android-apk]
     paths-ignore:
       - .github/workflows/android-device-smoke.yml
       - .github/workflows/android-wallet-e2e.yml

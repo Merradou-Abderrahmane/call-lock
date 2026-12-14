@@ -1,6 +1,6 @@
 # Call Lock build rules
 
-Read [the build plan](docs/BUILD_PLAN.md) and [scoring policy](docs/SCORING.md) before editing. Keep the first complete Android flow usable from a clean APK.
+Read the [scoring policy](docs/SCORING.md) before editing. Keep the first complete Android flow usable from a clean APK.
 
 - Scaffold mobile with the official Solana Mobile CLI and keep its MWA integration where it fits. Expo + TypeScript, native Android, Material 3 Expressive and DM Sans.
 - Prioritize the installed Android path Share → Confirm → Sign → Replay. Verify a readable dark theme, explicit wallet and network states, 48 dp touch targets and accessible replay controls. Background ingestion and notifications follow the clean-APK gate.
