@@ -194,11 +194,10 @@ export function AnalystListScreen() {
               style={({ pressed }) => [styles.card, pressed && styles.quiet]}
             >
               <View style={styles.row}>
-                {index < 3 ? (
-                  <Ionicons name="medal" size={20} color={medals[index]} style={{ width: 26 }} />
-                ) : (
-                  <Text style={styles.rank}>{index + 1}</Text>
-                )}
+                <View style={styles.rankBox}>
+                  {index < 3 ? <Ionicons name="medal" size={18} color={medals[index]} /> : null}
+                  <Text style={[styles.rank, index < 3 && { color: medals[index] }]}>#{index + 1}</Text>
+                </View>
                 <Avatar uri={analyst.avatarUrl} handle={analyst.handle} platform={analyst.platform} />
                 <View style={{ flex: 1, gap: 2 }}>
                   <Text style={styles.section} numberOfLines={1}>

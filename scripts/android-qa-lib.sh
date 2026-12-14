@@ -113,3 +113,16 @@ PY
   fail "Could not find a control labelled: $label"
 }
 
+
+# The app opens with a one-time intro on a fresh install; skip it so the tests reach the tabs.
+skip_intro() {
+  for _ in $(seq 1 15); do
+    if dump && grep -Fq 'text="Skip"' "$out/latest.xml"; then
+      tap_text 'Skip'
+      sleep 2
+      return 0
+    fi
+    if grep -Fqi 'Lock a spot call.' "$out/latest.xml" 2>/dev/null; then return 0; fi
+    sleep 2
+  done
+}
