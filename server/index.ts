@@ -3,7 +3,7 @@ import { DatabaseSync } from "node:sqlite";
 import { createChallenge, parseTerms, readDevnetTransaction, signaturePattern, verifyPublication,
   type Challenge, type Cluster, type PublishedCall } from "./calls.ts";
 import { createMarketProvider, replayHourlyCloses } from "./market.ts";
-import { createAnalystStore } from "./analysts.ts";
+import { createAnalystStore, type Picture } from "./analysts.ts";
 
 const defaultRpc = "https://api.devnet.solana.com";
 
@@ -46,6 +46,7 @@ export function createCallServer(options: {
   transaction?: typeof readDevnetTransaction;
   cluster?: Cluster;
   fetchPage?: (url: string) => Promise<string>;
+  fetchImage?: (url: string) => Promise<Picture>;
   now?: () => number;
 } = {}) {
   const cluster = options.cluster ?? "devnet";
@@ -70,7 +71,7 @@ export function createCallServer(options: {
   const market = options.market ?? createMarketProvider(options.coinGeckoKey ?? "");
   const transaction = options.transaction ?? readDevnetTransaction;
   const rpcUrl = options.rpcUrl ?? defaultRpc;
-  const analysts = createAnalystStore(db, market, { fetchPage: options.fetchPage, now: options.now });
+  const analysts = createAnalystStore(db, market, { fetchPage: options.fetchPage, fetchImage: options.fetchImage, now: options.now });
   let window = 0;
   let budget = 0;
 
@@ -106,6 +107,12 @@ export function createCallServer(options: {
           if (method === "POST") return send(await analysts.add(await readJson(request).catch(() => null)));
         } else if (idPattern.test(id)) {
           if (method === "GET" && action === undefined) return send(await analysts.get(id));
+          if (method === "GET" && action === "avatar") {
+            const result = await analysts.avatar(id);
+            if (!result.picture) return send({ status: result.status, data: result.data });
+            response.writeHead(200, { "content-type": result.picture.type, "cache-control": "public, max-age=21600" });
+            return response.end(result.picture.bytes);
+          }
           if (method === "POST" && action === "refresh") return send(await analysts.refresh(id));
           if (method === "POST" && action === "calls") {
             return send(await analysts.addPost(id, await readJson(request).catch(() => null)));

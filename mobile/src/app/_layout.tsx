@@ -61,6 +61,7 @@ function AppTabs() {
       <Tabs.Screen
         name="tools"
         options={{
+          href: null,
           tabBarIcon: ({ color, focused, size }) => (
             <Ionicons color={color as string} name={focused ? 'construct' : 'construct-outline'} size={size} />
           ),

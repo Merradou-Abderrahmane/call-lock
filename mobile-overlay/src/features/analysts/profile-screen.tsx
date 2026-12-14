@@ -179,7 +179,7 @@ export function AnalystProfileScreen() {
                   <View style={{ flex: 1 }}>
                     <Button
                       secondary
-                      text="Check for new calls"
+                      text="Refresh calls"
                       disabled={!!busy}
                       onPress={() => void work('Reading the channel…', () => refreshAnalyst(analyst.id))}
                     />
@@ -267,11 +267,9 @@ export function AnalystProfileScreen() {
                       value={money(score.target.price)}
                     />
                     <Stat
-                      label="HIT"
+                      label={score.target.hit ? 'HIT AFTER' : 'OF TARGET'}
                       value={
-                        score.target.hit
-                          ? `Yes, ${score.target.hoursToHit}h`
-                          : `${Math.round(score.target.progressPct)}% of the way`
+                        score.target.hit ? `${score.target.hoursToHit}h` : `${Math.round(score.target.progressPct)}%`
                       }
                       tone={score.target.hit ? 'good' : score.complete ? 'bad' : undefined}
                     />

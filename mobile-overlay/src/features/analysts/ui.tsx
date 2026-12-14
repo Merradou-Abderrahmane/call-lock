@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { Image, Linking, Pressable, StyleSheet, Text, View } from 'react-native'
 import Ionicons from '@expo/vector-icons/Ionicons'
 import Svg, { Line, Path } from 'react-native-svg'
-import { money } from '../call-lock/api'
+import { assetUrl, money } from '../call-lock/api'
 import type { Platform, Point } from './api'
 import { themed, useShade, useThemed } from '@/features/shell/data-access/use-palette'
 
@@ -43,7 +43,12 @@ export function Stat({
   return (
     <View style={styles.stat}>
       {icon ? <Ionicons name={icon} size={14} color={color} /> : null}
-      <Text style={[styles.statValue, tone === 'good' && styles.goodText, tone === 'bad' && styles.badText]}>
+      <Text
+        numberOfLines={1}
+        adjustsFontSizeToFit
+        minimumFontScale={0.7}
+        style={[styles.statValue, tone === 'good' && styles.goodText, tone === 'bad' && styles.badText]}
+      >
         {value}
       </Text>
       <Text style={styles.statLabel}>{label}</Text>
@@ -149,7 +154,7 @@ export function Avatar({
   const mark = Math.round(size * 0.42)
   return (
     <View style={{ width: size, height: size }}>
-      <Picture uri={uri} seed={handle} size={size} />
+      <Picture uri={assetUrl(uri)} seed={handle} size={size} />
       <View
         style={{
           position: 'absolute',
