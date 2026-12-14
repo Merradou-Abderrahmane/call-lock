@@ -1,0 +1,56 @@
+name: Android screenshots
+
+on:
+  push:
+    branches: [qa/screenshots]
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  emulator:
+    name: Capture each screen on an Android 15 emulator
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - id: apk
+        uses: ./.github/actions/find-qa-apk
+        with:
+          run-id: "48753747609"
+          token: ${{ github.token }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: call-lock-android-qa-x86_64
+          path: qa
+          github-token: ${{ github.token }}
+          run-id: ${{ steps.apk.outputs.run-id }}
+      - name: Enable KVM on the ephemeral runner
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Open each screen and take screenshots
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis
+          profile: pixel_6
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          disable-animations: true
+          script: bash scripts/android-screenshots.sh qa/call-lock-qa-x86_64.apk shots
+      - name: Save the screenshots on the screenshots branch
+        if: always()
+        run: |
+          set -e
+          mkdir -p /tmp/out && cp -r shots/. /tmp/out/ 2>/dev/null || true
+          git config user.name "Abderrahmane Merradou"
+          git config user.email "92019711+Merradou-Abderrahmane@users.noreply.github.com"
+          git checkout --orphan screenshots
+          git rm -rfq .
+          cp -r /tmp/out/. .
+          git add -A
+          git commit -qm "App screenshots from QA run ${{ steps.apk.outputs.run-id }}"
+          git push -f origin screenshots

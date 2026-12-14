@@ -1,0 +1,70 @@
+#!/usr/bin/env bash
+# Opens each Call Lock screen on a running emulator and saves a screenshot of it.
+# Usage: android-screenshots.sh <apk> <results-dir>
+set -uo pipefail
+
+apk="$1"
+out="$2"
+pkg=com.merradou.calllock
+summary="${GITHUB_STEP_SUMMARY:-/dev/null}"
+mkdir -p "$out"
+
+# shellcheck source=android-qa-lib.sh
+source "$(dirname "$0")/android-qa-lib.sh"
+
+# Soft versions: a missing control skips that screen instead of ending the run.
+try_tap() { (tap_text "$1") || echo "skip: $1"; }
+try_wait() { (wait_for "$1") || echo "missing: $1"; }
+back() { adb shell input keyevent 4; sleep 2; }
+top() { for _ in 1 2 3 4; do adb shell input swipe 540 600 540 1900 300; done; sleep 1; }
+
+launch() {
+  adb shell am force-stop "$pkg"
+  adb shell monkey -p "$pkg" -c android.intent.category.LAUNCHER 1 >/dev/null
+  try_wait 'Leaderboard'
+  sleep 8
+}
+
+tour() {
+  local mode="$1"
+  launch
+  shot "$mode-01-leaderboard"
+  scroll_down; sleep 2; shot "$mode-02-leaderboard-rows"
+  top
+  try_tap 't.me/BeforeMoveChart'
+  try_wait 'Open the source profile'
+  sleep 8
+  shot "$mode-03-profile"
+  scroll_down; scroll_down; sleep 3; shot "$mode-04-profile-calls"
+  try_tap 'Chart and post'
+  sleep 3
+  shot "$mode-05-call-open"
+  scroll_down; sleep 2; shot "$mode-06-call-chart"
+  back
+  try_tap '@abojasimc'
+  try_wait 'Open the source profile'
+  sleep 8
+  shot "$mode-07-x-profile"
+  scroll_down; scroll_down; sleep 3; shot "$mode-08-x-calls"
+  back
+  try_tap 'Lock a call'
+  sleep 4
+  shot "$mode-09-lock-a-call"
+  scroll_down; sleep 2; shot "$mode-10-lock-form"
+  try_tap 'Settings'
+  sleep 3
+  shot "$mode-11-settings"
+}
+
+adb logcat -c || true
+adb install -r "$apk"
+adb shell wm dismiss-keyguard || true
+
+adb shell cmd uimode night yes
+tour dark
+adb shell cmd uimode night no
+tour light
+
+adb logcat -d -s AndroidRuntime ReactNativeJS ReactNative > "$out/runtime.log" || true
+rm -f "$out"/*.xml
+ls -1 "$out"
