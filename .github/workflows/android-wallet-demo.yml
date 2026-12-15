@@ -55,16 +55,28 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: Forward the emulator's loopback API to the live server
+      - name: Serve the Call Lock API to the emulator
+        env:
+          COINGECKO_API_KEY: ${{ secrets.COINGECKO_API_KEY }}
         run: |
-          CHALLENGE_LOG="$RUNNER_TEMP/challenges.jsonl" nohup node --dns-result-order=ipv4first scripts/live-api-proxy.mjs > proxy.log 2>&1 &
-          sleep 2
-          # Check the live API before asking for test SOL, so a network hiccup fails fast.
+          # First choice: the live server. If this runner can't reach it, run the same server code here on devnet.
+          if curl -fsS -m 20 --retry 3 --retry-all-errors --retry-delay 5 https://calllock.merradou.com/health; then
+            echo "API: live server" | tee -a "$GITHUB_STEP_SUMMARY"
+            upstream=https://calllock.merradou.com
+          else
+            test -n "$COINGECKO_API_KEY" || { echo "Live server unreachable and no COINGECKO_API_KEY secret for a local API."; exit 1; }
+            echo "API: this repo's server on the runner (live server unreachable from here), live CoinGecko, Solana devnet" | tee -a "$GITHUB_STEP_SUMMARY"
+            CALL_LOCK_DB="$RUNNER_TEMP/call-lock.sqlite" SOLANA_DEVNET_RPC_URL=https://api.devnet.solana.com HOST=127.0.0.1 PORT=8788 \
+              nohup node --experimental-strip-types server/main.ts > "$RUNNER_TEMP/api.log" 2>&1 &
+            upstream=http://127.0.0.1:8788
+          fi
+          unset COINGECKO_API_KEY
+          LIVE_API="$upstream" CHALLENGE_LOG="$RUNNER_TEMP/challenges.jsonl" nohup node --dns-result-order=ipv4first scripts/live-api-proxy.mjs > proxy.log 2>&1 &
           for i in $(seq 1 20); do
             if curl -fsS -m 45 http://127.0.0.1:8787/health; then exit 0; fi
-            echo "Live API not reachable yet (try $i)"; sleep 15
+            echo "API not reachable yet (try $i)"; sleep 5
           done
-          cat proxy.log
+          cat proxy.log "$RUNNER_TEMP/api.log" 2>/dev/null
           exit 1
       - name: Restore the devnet funder from an earlier run
         id: funder-cache
