@@ -52,14 +52,37 @@ jobs:
           test -n "$built"
           cp "$built" "$GITHUB_WORKSPACE/qa/fakewallet-debug.apk"
           cd "$GITHUB_WORKSPACE" && rm -rf mwa && (pkill -f GradleDaemon || true)
-      - name: Make a throwaway devnet funder and wait for test SOL
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Forward the emulator's loopback API to the live server
+        run: |
+          CHALLENGE_LOG="$RUNNER_TEMP/challenges.jsonl" nohup node --dns-result-order=ipv4first scripts/live-api-proxy.mjs > proxy.log 2>&1 &
+          sleep 2
+          # Check the live API before asking for test SOL, so a network hiccup fails fast.
+          for i in $(seq 1 20); do
+            if curl -fsS -m 45 http://127.0.0.1:8787/health; then exit 0; fi
+            echo "Live API not reachable yet (try $i)"; sleep 15
+          done
+          cat proxy.log
+          exit 1
+      - name: Restore the devnet funder from an earlier run
+        id: funder-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/funder.json
+          key: devnet-funder-v1
+      - name: Make or reuse the throwaway devnet funder
         run: |
           sh -c "$(curl -sSfL "https://release.anza.xyz/$AGAVE_VERSION/install")"
           bin="$HOME/.local/share/solana/install/active_release/bin"
           echo "$bin" >> "$GITHUB_PATH"
           export PATH="$bin:$PATH"
-          # A devnet-only key made on this runner for this run. It never leaves the runner and holds only test SOL.
-          solana-keygen new --no-bip39-passphrase --silent -o "$RUNNER_TEMP/funder.json"
+          # A devnet-only key that holds only test SOL.
+          # Reused across runs through the Actions cache, so test SOL sent once is not lost if a later step fails.
+          if [ ! -s "$RUNNER_TEMP/funder.json" ]; then
+            solana-keygen new --no-bip39-passphrase --silent -o "$RUNNER_TEMP/funder.json"
+          fi
           addr=$(solana-keygen pubkey "$RUNNER_TEMP/funder.json")
           echo "Devnet funder: $addr" | tee -a "$GITHUB_STEP_SUMMARY"
           git config user.name "Abderrahmane Merradou"
@@ -68,9 +91,19 @@ jobs:
           git worktree add -q "$RUNNER_TEMP/dv" origin/demo-video
           echo "$addr" > "$RUNNER_TEMP/dv/funder-address.txt"
           git -C "$RUNNER_TEMP/dv" add funder-address.txt
-          git -C "$RUNNER_TEMP/dv" commit -qm "Devnet funder address for run ${{ github.run_id }}"
-          git -C "$RUNNER_TEMP/dv" push -q origin HEAD:demo-video
+          if git -C "$RUNNER_TEMP/dv" commit -qm "Devnet funder address for run ${{ github.run_id }}"; then
+            git -C "$RUNNER_TEMP/dv" push -q origin HEAD:demo-video
+          fi
           git worktree remove --force "$RUNNER_TEMP/dv"
+      - name: Keep the devnet funder for later runs
+        if: steps.funder-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/funder.json
+          key: devnet-funder-v1
+      - name: Wait for test SOL on the funder
+        run: |
+          addr=$(solana-keygen pubkey "$RUNNER_TEMP/funder.json")
           for i in $(seq 1 180); do
             lamports=$(solana balance --url https://api.devnet.solana.com --lamports "$addr" 2>/dev/null | awk '{print $1}')
             if [ "${lamports:-0}" -gt 20000000 ]; then echo "Funded with $lamports lamports"; exit 0; fi
@@ -82,19 +115,6 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-      - name: Forward the emulator's loopback API to the live server
-        run: |
-          CHALLENGE_LOG="$RUNNER_TEMP/challenges.jsonl" nohup node --dns-result-order=ipv4first scripts/live-api-proxy.mjs > proxy.log 2>&1 &
-          sleep 2
-          for i in 1 2 3 4 5 6; do
-            if curl -fsS -m 30 http://127.0.0.1:8787/health; then exit 0; fi
-            echo "Live API not reachable yet (try $i)"; sleep 15
-          done
-          cat proxy.log
-          exit 1
       - name: Record the wallet flow
         uses: reactivecircus/android-emulator-runner@v2
         env:
