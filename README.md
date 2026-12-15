@@ -13,7 +13,7 @@
 </p>
 
 <p align="center">
-  <a href="https://youtu.be/KDcIbARiXZM"><img src="docs/video-cover.jpg" width="640" alt="Watch the 2-minute Call Lock demo on YouTube"></a><br>
+  <a href="https://youtu.be/z5LeQjrkjiw"><img src="docs/video-cover.jpg" width="640" alt="Watch the 2-minute Call Lock demo on YouTube"></a><br>
   <sub>Watch the 2-minute demo on YouTube</sub>
 </p>
 
