@@ -13,6 +13,11 @@
 </p>
 
 <p align="center">
+  <a href="https://youtu.be/P8pfYd9ocIs"><img src="docs/video-cover.jpg" width="640" alt="Watch the 2-minute Call Lock demo on YouTube"></a><br>
+  <sub>Watch the 2-minute demo on YouTube</sub>
+</p>
+
+<p align="center">
   <img src="docs/screenshots/leaderboard.jpg" width="240" alt="Leaderboard ranking crypto analysts by hit rate">
   <img src="docs/screenshots/profile.jpg" width="240" alt="Analyst profile with calls, hit rate and median peak">
   <img src="docs/screenshots/call-chart.jpg" width="240" alt="One call with its hourly price chart">
