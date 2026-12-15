@@ -11,12 +11,13 @@ permissions:
 env:
   # Solana Mobile's test wallet, pinned to a reviewed commit.
   FAKEWALLET_REF: 738110b43131c604b61b1d099bfe91c22ecb367c
+  AGAVE_VERSION: v4.4.2
 
 jobs:
   emulator:
     name: Record the wallet flow on an Android 15 emulator
     runs-on: ubuntu-24.04
-    timeout-minutes: 75
+    timeout-minutes: 120
     steps:
       - name: Free runner disk for the emulator
         run: sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL /usr/local/share/boost
@@ -51,6 +52,31 @@ jobs:
           test -n "$built"
           cp "$built" "$GITHUB_WORKSPACE/qa/fakewallet-debug.apk"
           cd "$GITHUB_WORKSPACE" && rm -rf mwa && (pkill -f GradleDaemon || true)
+      - name: Make a throwaway devnet funder and wait for test SOL
+        run: |
+          sh -c "$(curl -sSfL "https://release.anza.xyz/$AGAVE_VERSION/install")"
+          bin="$HOME/.local/share/solana/install/active_release/bin"
+          echo "$bin" >> "$GITHUB_PATH"
+          export PATH="$bin:$PATH"
+          # A devnet-only key made on this runner for this run. It never leaves the runner and holds only test SOL.
+          solana-keygen new --no-bip39-passphrase --silent -o "$RUNNER_TEMP/funder.json"
+          addr=$(solana-keygen pubkey "$RUNNER_TEMP/funder.json")
+          echo "Devnet funder: $addr" | tee -a "$GITHUB_STEP_SUMMARY"
+          git config user.name "Abderrahmane Merradou"
+          git config user.email "92019711+Merradou-Abderrahmane@users.noreply.github.com"
+          git fetch -q origin demo-video
+          git worktree add -q "$RUNNER_TEMP/dv" origin/demo-video
+          echo "$addr" > "$RUNNER_TEMP/dv/funder-address.txt"
+          git -C "$RUNNER_TEMP/dv" add funder-address.txt
+          git -C "$RUNNER_TEMP/dv" commit -qm "Devnet funder address for run ${{ github.run_id }}"
+          git -C "$RUNNER_TEMP/dv" push -q origin HEAD:demo-video
+          git worktree remove --force "$RUNNER_TEMP/dv"
+          for i in $(seq 1 180); do
+            lamports=$(solana balance --url https://api.devnet.solana.com --lamports "$addr" 2>/dev/null | awk '{print $1}')
+            if [ "${lamports:-0}" -gt 20000000 ]; then echo "Funded with $lamports lamports"; exit 0; fi
+            sleep 15
+          done
+          echo "No test SOL arrived within 45 minutes; recording without funding."
       - name: Enable KVM on the ephemeral runner
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -73,6 +99,7 @@ jobs:
         uses: reactivecircus/android-emulator-runner@v2
         env:
           CHALLENGE_LOG: ${{ runner.temp }}/challenges.jsonl
+          FUNDER_KEYPAIR: ${{ runner.temp }}/funder.json
         with:
           api-level: 35
           arch: x86_64

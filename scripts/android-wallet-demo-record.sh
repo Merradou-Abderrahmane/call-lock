@@ -96,15 +96,9 @@ rec_stop
 address=$(tail -1 "${CHALLENGE_LOG:?}" | python3 -c 'import json,sys; print(json.load(sys.stdin)["wallet"])' 2>/dev/null || true)
 echo "Test wallet: ${address:-unknown}" | tee "$out/test-wallet-address.txt"
 funded=false
-if [ -n "$address" ]; then
-  status=$(curl -sS --max-time 90 -o "$out/faucet-response.json" -w '%{http_code}' \
-    --data-urlencode "address=$address" https://solana.com/api/devnet-airdrop || echo request-failed)
-  echo "solana.com faucet: HTTP $status $(head -c 300 "$out/faucet-response.json" 2>/dev/null)"
-  for amount in 500000000 100000000; do
-    [ "$(balance "$address")" -gt 0 ] && break
-    rpc_call "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"requestAirdrop\",\"params\":[\"$address\",$amount]}" | tee -a "$out/airdrop.json"; echo
-    sleep 5
-  done
+if [ -n "$address" ] && [ -s "${FUNDER_KEYPAIR:-}" ]; then
+  solana transfer --url "$rpc" --keypair "$FUNDER_KEYPAIR" --allow-unfunded-recipient \
+    --commitment confirmed "$address" 0.05 2>&1 | tail -3 || true
   for _ in $(seq 1 30); do
     [ "$(balance "$address")" -gt 0 ] && { funded=true; break; }
     sleep 2
